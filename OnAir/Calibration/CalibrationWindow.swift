@@ -106,8 +106,12 @@ private struct CalibrationView: View {
     private var preference: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Everyday dictation on this Mac").font(.headline)
-            Picker("Everyday dictation", selection: Binding(get: { controller.mode }, set: controller.selectMode)) {
-                ForEach(DictationMode.allCases) { mode in Text(mode.label).tag(mode) }
+            // Binding a main-actor enum setter directly crashes Swift 6.3.3 during Intel IR generation.
+            Picker("Everyday dictation", selection: Binding(
+                get: { controller.mode.rawValue },
+                set: { if let mode = DictationMode(rawValue: $0) { controller.selectMode(mode) } }
+            )) {
+                ForEach(DictationMode.allCases) { mode in Text(mode.label).tag(mode.rawValue) }
             }.pickerStyle(.segmented).labelsHidden().disabled(controller.isVisible)
             Text("Live · Low is the default. Higher delays give the model more context. After release waits for the whole recording. Changes apply to your next dictation.")
                 .font(.callout).foregroundStyle(.secondary)
