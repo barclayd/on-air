@@ -8,7 +8,7 @@ struct OnAirApp: App {
     var body: some Scene {
         MenuBarExtra {
             OnAirMenu(controller: delegate.controller, onboarding: delegate.onboarding.model,
-                      openSetup: delegate.showSetup)
+                      openSetup: delegate.showSetup, openCalibration: delegate.showCalibration)
         } label: {
             Image(systemName: delegate.controller.isListening ? "record.circle.fill" : delegate.controller.isTranscribing ? "ellipsis" : "waveform")
                 .symbolRenderingMode(.monochrome)
@@ -33,6 +33,7 @@ private struct OnAirMenu: View {
     let controller: PrototypeController
     let onboarding: OnboardingModel
     let openSetup: () -> Void
+    let openCalibration: () -> Void
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         Text(controller.statusText)
@@ -51,6 +52,10 @@ private struct OnAirMenu: View {
             openSettings()
         }
         .keyboardShortcut(",")
+        if onboarding.completed {
+            Button("Calibrate Dictation…", action: openCalibration)
+                .disabled(controller.isVisible)
+        }
         Divider()
         Button("Quit On Air") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
@@ -70,10 +75,12 @@ final class OnAirDelegate: NSObject, NSApplicationDelegate {
     lazy var onboarding = OnboardingWindowController(model: OnboardingModel(settings: settings), controller: controller)
     lazy var updates = UpdateModel(driver: SparkleUpdateDriver(), dictationIsBusy: { [weak self] in
         guard let self else { return false }
-        return controller.isVisible || controller.canRetry || controller.pendingTranscriptCount > 0
+        return controller.calibration.active || controller.isVisible || controller.canRetry || controller.pendingTranscriptCount > 0
     })
     #endif
 
+    lazy var calibrationWindow = CalibrationWindow(controller: controller)
+    func showCalibration() { calibrationWindow.present() }
     func showSetup() { onboarding.present() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -81,7 +88,7 @@ final class OnAirDelegate: NSObject, NSApplicationDelegate {
         updates.start()
         #if E2E_TESTING
         _ = onboarding
-        bridge.start(controller: controller)
+        bridge.start(controller: controller, calibrationWindow: calibrationWindow)
         if bridge.shouldShowOnboarding { showSetup() }
         #else
         controller.start()

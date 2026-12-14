@@ -40,7 +40,7 @@ final class PrototypeController {
     @ObservationIgnored private let meter: any MicrophoneMeasuring
     @ObservationIgnored private let microphoneAuthorization: any MicrophoneAuthorizing
     @ObservationIgnored private let accessibilityTrusted: () -> Bool
-    @ObservationIgnored private let transcriber: any Transcribing
+    @ObservationIgnored private var transcriber: any Transcribing
     @ObservationIgnored private let inserter: any TranscriptInserting
     @ObservationIgnored private let overlay = OverlayWindowController()
     @ObservationIgnored private var destination: DictationDestination?
@@ -49,15 +49,20 @@ final class PrototypeController {
     @ObservationIgnored private var recoveryExpiryTask: Task<Void, Never>?
     @ObservationIgnored private var holdID: UUID?
     @ObservationIgnored private var cycleID = UUID()
-    @ObservationIgnored private var streamedBytes = 0
-    @ObservationIgnored private var packets: [Int: Data] = [:]
+    @ObservationIgnored private var stream = AudioStreamBuffer()
+    let calibration: CalibrationModel
+    private(set) var mode: DictationMode
+    private let defaults: UserDefaults
+    private let makeTranscriber: (DictationMode) -> any Transcribing
     @ObservationIgnored private let logger = Logger(subsystem: "com.danbarclay.onair", category: "Dictation")
 
     init(keys: FunctionKeyMonitor = FunctionKeyMonitor(),
          meter: any MicrophoneMeasuring = MicrophoneMeter(),
          microphoneAuthorization: any MicrophoneAuthorizing = SystemMicrophoneAuthorization(),
          accessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
-         transcriber: any Transcribing = OpenAITranscriber(key: APIKeyStore.load, notes: { UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? "" }),
+         defaults: UserDefaults = .standard,
+         makeTranscriber: @escaping (DictationMode) -> any Transcribing = { $0.client() },
+         calibrationClient: ((DictationMode) -> any Transcribing)? = nil,
          inserter: any TranscriptInserting = TranscriptInserter(),
          glow: GlowPreferences = GlowPreferences(),
          recoveryLifetime: TimeInterval = 300) {
@@ -67,14 +72,20 @@ final class PrototypeController {
         self.meter = meter
         self.microphoneAuthorization = microphoneAuthorization
         self.accessibilityTrusted = accessibilityTrusted
-        self.transcriber = transcriber
+        self.defaults = defaults
+        let preferred = DictationMode.load(defaults)
+        self.mode = preferred
+        self.makeTranscriber = makeTranscriber
+        self.transcriber = makeTranscriber(preferred)
+        let session = URLSession(configuration: .ephemeral)
+        self.calibration = CalibrationModel(meter: meter, makeClient: calibrationClient ?? { $0.client(session: session) })
         self.inserter = inserter
     }
 
-    var isListening: Bool { phase == .listening }
+    var isListening: Bool { phase == .listening || calibration.stage == .recording }
     var isTranscribing: Bool { phase == .processing || phase == .fading }
     var isVisible: Bool { phase != .idle }
-    var canRetry: Bool { phase == .idle && !retryAudio.isEmpty }
+    var canRetry: Bool { phase == .idle && !isListening && !retryAudio.isEmpty }
 
     var statusText: String {
         if !accessibilityTrusted() { return "Accessibility access needed" }
@@ -87,10 +98,21 @@ final class PrototypeController {
     }
 
     func start() {
-        keys.onPress = { [weak self] in self?.beginHold() }
-        keys.onRelease = { [weak self] discard in self?.endHold(discard: discard) }
+        keys.onPress = { [weak self] in
+            guard let self, self.phase == .idle else { return }
+            if self.calibration.focused {
+                self.calibration.begin(authorized: self.microphoneAuthorization.status == .authorized)
+            } else {
+                self.beginHold()
+            }
+        }
+        keys.onRelease = { [weak self] discard in
+            guard let self else { return }
+            if self.calibration.stage == .recording { self.calibration.release(shortcut: discard) }
+            else { self.endHold(discard: discard) }
+        }
         keys.start()
-        transcriber.warm()
+        if mode != .file { transcriber.warm() }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspend), name: name, object: nil)
         }
@@ -106,7 +128,17 @@ final class PrototypeController {
         NotificationCenter.default.removeObserver(self)
     }
 
+    func selectMode(_ newMode: DictationMode) {
+        guard phase == .idle, !calibration.active, mode != newMode else { return }
+        transcriber.shutdown()
+        mode = newMode
+        defaults.set(mode.rawValue, forKey: DictationMode.preference)
+        transcriber = makeTranscriber(mode)
+        if mode != .file { transcriber.warm() }
+    }
+
     func settingsDidChange() {
+        if calibration.active { calibration.reset() }
         configurationPending = true
         applyPendingConfigurationIfIdle()
     }
@@ -117,7 +149,7 @@ final class PrototypeController {
         transcriber.cancel()
         if issue == TranscriptionError.credentials.localizedDescription ||
             issue == TranscriptionError.rejected("invalid_api_key").localizedDescription { issue = nil }
-        transcriber.warm()
+        if mode != .file { transcriber.warm() }
     }
 
     private func beginHold() {
@@ -134,8 +166,7 @@ final class PrototypeController {
         recordingMotionPhase = Double.random(in: 0..<(2 * .pi))
         envelope = LevelEnvelope()
         discarded = false
-        streamedBytes = 0
-        packets.removeAll()
+        stream = AudioStreamBuffer()
         destination = inserter.captureDestination()
         phase = .listening
         guard overlay.show(controller: self) else {
@@ -143,7 +174,7 @@ final class PrototypeController {
             phase = .idle; holdID = nil
             return
         }
-        transcriber.begin()
+        if mode != .file { transcriber.begin() }
         logger.info("Fn hold began")
         switch microphoneAuthorization.status {
         case .authorized: startMeter(for: id)
@@ -177,11 +208,7 @@ final class PrototypeController {
             }, onAudio: { [weak self] packet in
                 Task { @MainActor in
                     guard let self, self.holdID == id, self.phase == .listening else { return }
-                    self.packets[packet.offset] = packet.data
-                    while let data = self.packets.removeValue(forKey: self.streamedBytes) {
-                        self.transcriber.append(data)
-                        self.streamedBytes += data.count
-                    }
+                    if self.mode != .file { self.stream.receive(packet, send: self.transcriber.append) }
                 }
             })
         } catch {
@@ -205,17 +232,17 @@ final class PrototypeController {
             discarded = true
             issue = TranscriptionError.noAudio.localizedDescription
         }
-        packets.removeAll()
         if discarded {
+            stream = AudioStreamBuffer()
             logger.info("Fn hold discarded: shortcut=\(discard, privacy: .public), audioBytes=\(audio.count, privacy: .public)")
             transcriber.cancel()
             fade()
             return
         }
-        if streamedBytes < audio.count { transcriber.append(audio.subdata(in: streamedBytes..<audio.count)) }
+        if mode != .file { stream.finish(audio, send: transcriber.append) }
         phase = .processing
         logger.info("Fn released: awaiting final transcript")
-        complete(audio: audio, retry: false)
+        complete(audio: audio, retry: mode == .file)
     }
 
     private func complete(audio: Data, retry: Bool) {
@@ -301,7 +328,7 @@ final class PrototypeController {
             self.phase = .idle
             self.overlay.hide()
             self.applyPendingConfigurationIfIdle()
-            self.transcriber.warm()
+            if self.mode != .file { self.transcriber.warm() }
         }
     }
 
@@ -370,7 +397,8 @@ final class PrototypeController {
         holdID = nil
         meter.stop()
         clearRecovery()
-        packets.removeAll()
+        stream = AudioStreamBuffer()
+        calibration.reset()
         keys.reset()
         phase = .idle
         overlay.hide()

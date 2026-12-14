@@ -64,7 +64,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 enum AppWindowLifecycle {
     static func didClose(_ closing: NSWindow?) {
         let hasOtherWindow = NSApp.windows.contains {
-            $0 !== closing && $0.isVisible && ["on-air.settings", "on-air.onboarding"].contains($0.identifier?.rawValue ?? "")
+            $0 !== closing && $0.isVisible && ["on-air.settings", "on-air.onboarding", "on-air.calibration"].contains($0.identifier?.rawValue ?? "")
         }
         if !hasOtherWindow { NSApp.setActivationPolicy(.accessory) }
     }

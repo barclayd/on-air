@@ -54,6 +54,9 @@
 		AF83CE6087928C674689B8E3 /* InputFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2C0FA42B9F6B118FB85BF3A /* InputFixture.swift */; };
 		B1F5B6D6755E7116C207D199 /* OnAirSession in Frameworks */ = {isa = PBXBuildFile; productRef = BF461018B9F63D42E8F1AD04 /* OnAirSession */; };
 		B6D2456CE81D498890C4DE02 /* DictationDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D2456CE81D498890C4DE01 /* DictationDestination.swift */; };
+		EB64819F99414F4BA852ED75 /* CalibrationScores.swift in Sources */ = {isa = PBXBuildFile; fileRef = F289AF9A8DDD4A9889D87B2E /* CalibrationScores.swift */; };
+		4C4B14E92B934F08B8F49A51 /* CalibrationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D93085FF8AE44AA08448CEAB /* CalibrationModel.swift */; };
+		0401649F42C349BC8720CF78 /* CalibrationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D87740E90AD546D19E264BFB /* CalibrationWindow.swift */; };
 		B74C6DACE3BF453F88AA7409 /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367BCB2866E441C4807D39D3 /* SettingsModel.swift */; };
 		B7EF601758FDFBACB02001AD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0751CDA11B21A7C23B9F96C3 /* Assets.xcassets */; };
 		BBA36F36635D89E691D4E34C /* PhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5CDCE31E9901C2D2342743E /* PhoneUITests.swift */; };
@@ -136,6 +139,9 @@
 		26416F7D97C8D31FE1BAB49F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2ED0A09DA15CBBF509B09B3C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = App/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2F9A70548B564F5BB4289BA0 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Settings/SettingsView.swift; sourceTree = "<group>"; };
+		F289AF9A8DDD4A9889D87B2E /* CalibrationScores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CalibrationScores.swift; path = Calibration/CalibrationScores.swift; sourceTree = "<group>"; };
+		D93085FF8AE44AA08448CEAB /* CalibrationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CalibrationModel.swift; path = Calibration/CalibrationModel.swift; sourceTree = "<group>"; };
+		D87740E90AD546D19E264BFB /* CalibrationWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CalibrationWindow.swift; path = Calibration/CalibrationWindow.swift; sourceTree = "<group>"; };
 		367BCB2866E441C4807D39D3 /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SettingsModel.swift; path = Settings/SettingsModel.swift; sourceTree = "<group>"; };
 		42B7AAD3EBD4CAC15D6A7DCF /* OnAirKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OnAirKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C8B586A21E4449DA1B3841C /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OnboardingView.swift; path = Onboarding/OnboardingView.swift; sourceTree = "<group>"; };
@@ -319,6 +325,9 @@
 				4D4BC500ED6D4E4999DA3357 /* OnboardingModel.swift */,
 				A101A101A101A101A101A101 /* Assets.xcassets */,
 				2F9A70548B564F5BB4289BA0 /* SettingsView.swift */,
+				F289AF9A8DDD4A9889D87B2E /* CalibrationScores.swift */,
+				D93085FF8AE44AA08448CEAB /* CalibrationModel.swift */,
+				D87740E90AD546D19E264BFB /* CalibrationWindow.swift */,
 				367BCB2866E441C4807D39D3 /* SettingsModel.swift */,
 				0B23193C8A39E474712586CA /* TranscriptInserter.swift */,
 				18C2993A48FAB0FF2AD7C3BE /* APIKeyStore.swift */,
@@ -603,6 +612,9 @@
 				1F9B1E059F7B44EFA3AEA0BF /* OnboardingView.swift in Sources */,
 				7F6889BC734E46A8AA975D55 /* OnboardingModel.swift in Sources */,
 				381BF8890EE54701B072CC43 /* SettingsView.swift in Sources */,
+				EB64819F99414F4BA852ED75 /* CalibrationScores.swift in Sources */,
+				4C4B14E92B934F08B8F49A51 /* CalibrationModel.swift in Sources */,
+				0401649F42C349BC8720CF78 /* CalibrationWindow.swift in Sources */,
 				B74C6DACE3BF453F88AA7409 /* SettingsModel.swift in Sources */,
 				F9A0089F2B28B4E47189A485 /* TranscriptInserter.swift in Sources */,
 				AA1D26CB8D5B55C796809948 /* APIKeyStore.swift in Sources */,
@@ -826,7 +838,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.2.0;
 				ON_AIR_BUNDLE_IDENTIFIER = com.danbarclay.onair;
 				ON_AIR_PRODUCT_NAME = "On Air";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D ON_AIR_PACKAGES";
@@ -1014,7 +1026,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.2.0;
 				ON_AIR_BUNDLE_IDENTIFIER = com.danbarclay.onair;
 				ON_AIR_PRODUCT_NAME = "On Air";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D ON_AIR_PACKAGES";

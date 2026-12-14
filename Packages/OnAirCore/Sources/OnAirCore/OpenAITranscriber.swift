@@ -5,6 +5,8 @@ import OSLog
 /// A cancelled/failed turn closes its socket, preventing late events entering a later hold.
 @MainActor
 public final class OpenAITranscriber: Transcribing {
+    public enum Delay: String, Sendable { case low, medium, high }
+    private let delay: Delay
     private let key: () throws -> String
     private let notes: () -> String
     private var connectionPrompt: String?
@@ -28,9 +30,10 @@ public final class OpenAITranscriber: Transcribing {
 
     public init(key: @escaping () throws -> String, session: URLSession = .shared,
          endpoint: URL = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!,
-         notes: @escaping () -> String = { "" }) {
+         delay: Delay = .low, notes: @escaping () -> String = { "" }) {
         self.key = key
         self.notes = notes
+        self.delay = delay
         self.session = session
         self.endpoint = endpoint
     }
@@ -90,7 +93,7 @@ public final class OpenAITranscriber: Transcribing {
                     "type": "session.update", "session": ["type": "transcription", "audio": ["input": [
                         "format": ["type": "audio/pcm", "rate": 24_000],
                         "transcription": ["model": "gpt-live-transcribe", "languages": ["en"],
-                            "keywords": ["ALM"], "delay": "low",
+                            "keywords": ["ALM"], "delay": self.delay.rawValue,
                             "prompt": prompt],
                         "turn_detection": NSNull(),
                     ]]],
