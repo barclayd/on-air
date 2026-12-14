@@ -4,7 +4,7 @@ A native macOS dictation app with the visual design from the supplied On Air fil
 
 The iOS 18+ internal beta includes a voice keyboard, Live Activity and bring-your-own OpenAI key setup. See [beta setup and current validation](docs/IOS-BETA.md) and the [approved implementation plan](docs/IOS-BETA-PLAN.md). Physical dictation acceptance is still in progress; this is not a public App Store release.
 
-Audio streams to `gpt-live-transcribe` while fn is held, using low delay, English, and the hint **ALM**. There is no separate AI rewrite step. Failed recordings can be retried with `gpt-transcribe`. Audio is held only in memory, never written to disk.
+By default, audio streams to `gpt-live-transcribe` while fn is held, using low delay, English, and the hint **ALM**. There is no separate AI rewrite step. Failed recordings can be retried with `gpt-transcribe`. Audio is held only in memory, never written to disk.
 
 A local Swift rule formats clear dotted version numbers before insertion or Copy: **one dot two dot six → 1.2.6**. It requires at least three numeric components and a spoken “dot”, supports mixed words/digits and English number words through 999, and preserves surrounding text. Two-component phrases and unsupported/ambiguous number components stay unchanged. No additional API call is made.
 
@@ -22,7 +22,17 @@ xcodebuild -project OnAir.xcodeproj -scheme OnAir \
 open ".build/Build/Products/Debug/On Air.app"
 ```
 
-The menu bar provides status, **Settings…**, **Quit On Air**, and **Copy transcript** or **Retry transcription** when needed. **Set up On Air…** appears only until setup is completed. Settings is also available through the standard On Air application menu and **⌘,** while the app is active. The app appears in the Dock while setup or Settings is open; closing the last window returns to menu-bar-only operation.
+The menu bar provides status, **Settings…**, **Quit On Air**, and **Copy transcript** or **Retry transcription** when needed. **Set up On Air…** appears only until setup is completed. Settings is also available through the standard On Air application menu and **⌘,** while the app is active. The app appears in the Dock while setup, calibration or Settings is open; closing the last window returns to menu-bar-only operation.
+
+## Calibrate dictation on Mac
+
+After setup, open **Calibrate Dictation…** from the menu bar. **Start calibration** prepares three live connections. Hold fn and read each sentence naturally, then release. Each take uses up to four billable OpenAI transcriptions with your Dictation notes. The three live requests use low, medium and high delay. **After release** sends the same recording to `gpt-transcribe` when you let go. Higher delays give live transcription more context.
+
+* Mark whether each changed transcript kept your meaning. Look especially for dropped negatives, swapped steps and incorrect names. Exact matches are scored automatically. Use **Retake** if you misread a sentence. Repeating a take uses additional credit.
+* Choose **See results** between sentences or finish all 24. Compare meaning first, then word errors, missing results and the median time from release to final text. **Copy scores** copies aggregate numbers and mode names only.
+* Choose an everyday mode only if you want to change this Mac. It takes effect on the next dictation and persists across launches. You can restore **Live · Low** from the same window without running another session.
+
+Calibration never pastes a result. Leaving the window during recording discards the take. Audio already streamed to OpenAI cannot be recalled. On Air keeps the current comparison in memory and discards the text when you advance. Closing the window clears the session. No recordings, transcripts or scores are added to the project or shared with other users.
 
 ## Settings
 

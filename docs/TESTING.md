@@ -186,3 +186,11 @@ before transcription resolves, that the completed session is off, and that
 capture is not restarted. The presentation fixture also ends after insertion
 instead of simulating another listening turn. The keyboard consumes one start
 per appearance and returns to the native typing keyboard after its confirmation.
+
+## Mac dictation calibration
+
+`Tools/test-core.sh` checks the persisted mode and fallback, ordered PCM including the release tail, final version formatting, exact matches, word error rate and median wait. `Tools/test.sh --filter CalibrationE2ETests` uses the real window and fn monitor with a synthetic microphone, isolated preferences and four fixture clients. It exercises consent, equal audio lengths, one file request, human meaning checks, early and full completion, partial failure, late responses, session clearing and ordinary file dictation. It never reads an API key or records real speech.
+
+For a manual check, use the signed preview on a Mac with setup complete and an API key approved for paid checks. Start a session with a steady microphone and network. Hold fn for each sentence, speaking at a normal pace. Retake slips and check consequential word changes manually. Compare the scores on repeated runs before changing defaults. Test closing the window during capture, leaving it during a hold, normal fn dictation in another app, returning to the window, and restoring the original mode. Verify no text is pasted during calibration. Keep live results private.
+
+Meaning and exact counts use all scored sentences. Missing or failed results count against both and appear separately. Word error rate is total word insertions, substitutions and deletions divided by reference words for returned transcripts. It ignores case and punctuation and keeps repeated words. Timings measure release to response, including upload for the file request, excluding paste. Compare alongside missing counts, since failed requests are excluded from error rate and median timing. Simultaneous requests may affect network timing. These figures describe one voice and setup.
