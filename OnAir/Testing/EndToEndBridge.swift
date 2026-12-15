@@ -16,6 +16,12 @@ final class EndToEndBridge {
     let input = FixtureInput()
     let transcription = FixtureTranscriber()
     let insertion = FixtureInserter()
+    let comparison = Dictionary(uniqueKeysWithValues: DictationMode.allCases.map { mode in
+        let client = FixtureTranscriber()
+        client.delay = 0.15
+        client.text = mode == .low ? "Review the steps before making changes." : CalibrationScript.sentences[0]
+        return (mode, client)
+    })
     let directory: URL
     private var timer: Timer?
     private var busy = false
@@ -34,7 +40,7 @@ final class EndToEndBridge {
     func makeUpdates(controller: PrototypeController) -> UpdateModel {
         let model = UpdateModel(driver: updateDriver, dictationIsBusy: { [weak controller] in
             guard let controller else { return false }
-            return controller.isVisible || controller.canRetry || controller.pendingTranscriptCount > 0
+            return controller.calibration.active || controller.isVisible || controller.canRetry || controller.pendingTranscriptCount > 0
         })
         updateModel = model
         return model
@@ -81,14 +87,18 @@ final class EndToEndBridge {
             meter: input,
             microphoneAuthorization: input,
             accessibilityTrusted: { [input] in input.accessibility },
-            transcriber: transcription,
+            defaults: UserDefaults(suiteName: "com.danbarclay.onair.e2e.settings.\(directory.lastPathComponent)")!,
+            makeTranscriber: { [transcription] _ in transcription },
+            calibrationClient: { [comparison] mode in comparison[mode]! },
             inserter: insertion,
             glow: glow,
             recoveryLifetime: Double(ProcessInfo.processInfo.environment["ON_AIR_E2E_RECOVERY_LIFETIME"] ?? "300") ?? 300
         )
     }
 
-    func start(controller: PrototypeController) {
+    private weak var calibrationWindow: CalibrationWindow?
+    func start(controller: PrototypeController, calibrationWindow: CalibrationWindow) {
+        self.calibrationWindow = calibrationWindow
         // Install before the app's monitor (local monitors run newest first), to verify
         // that production key handling leaves the original NSEvent in the responder path.
         eventProbe = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
@@ -131,6 +141,23 @@ final class EndToEndBridge {
 
     private func handle(_ command: [String: Any], controller: PrototypeController) throws {
         switch command["action"] as? String {
+        case "openCalibration": calibrationWindow?.present()
+        case "closeCalibration": calibrationWindow?.close()
+        case "startCalibration": controller.calibration.start()
+        case "failCalibrationFile": comparison[.file]?.fail = true
+        case "retakeCalibration": controller.calibration.discard()
+        case "scoreCalibration":
+            controller.calibration.judge(.medium, preserved: true)
+            controller.calibration.judge(.low, preserved: false)
+            controller.calibration.accept()
+        case "finishCalibration": controller.calibration.finish()
+        case "useFile": controller.selectMode(.file)
+        case "renderCalibration":
+            guard let view = calibrationWindow?.window?.contentView?.superview,
+                  let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw BridgeError.renderFailed }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let data = bitmap.representation(using: .png, properties: [:]) else { throw BridgeError.renderFailed }
+            try data.write(to: directory.appendingPathComponent("calibration-\(controller.calibration.stage.rawValue).png"), options: .atomic)
         case "checkUpdates": updateModel?.check()
         case "checkUpdatesMenu":
             guard let (menu, _) = updateCommand(in: NSApp.mainMenu) else { throw BridgeError.invalidCommand }
@@ -321,6 +348,7 @@ final class EndToEndBridge {
 
     private func snapshot(_ controller: PrototypeController) -> [String: Any] {
         let frame = controller.frame(at: ProcessInfo.processInfo.systemUptime, reducedMotion: false)
+        let report = controller.calibration.scoreReport
         let panels = NSApp.windows.filter { NSStringFromClass(type(of: $0)).hasSuffix("OverlayPanel") }
         return [
             "status": controller.statusText, "listening": controller.isListening,
@@ -359,6 +387,16 @@ final class EndToEndBridge {
             "setupNotice": onboarding?.model.notice ?? "",
             "setupOpenedPanes": setupSystem.openedPanes.map(\.rawValue),
             "setupAccessibilityRequests": setupSystem.accessibilityRequests,
+            "calibration": controller.calibration.stage.rawValue,
+            "calibrationFocused": controller.calibration.focused,
+            "calibrationScored": controller.calibration.completed,
+            "calibrationMissing": controller.calibration.scores[.file]?.missing ?? 0,
+            "calibrationReportSafe": !CalibrationScript.sentences.contains(where: report.contains) && !report.contains(comparison[.low]!.text),
+            "calibrationRated": controller.calibration.canScore,
+            "calibrationBytes": DictationMode.allCases.map { comparison[$0]!.audioBytes },
+            "calibrationFinishes": comparison.values.reduce(0) { $0 + $1.finishes },
+            "calibrationFiles": comparison.values.reduce(0) { $0 + $1.retries },
+            "mode": controller.mode.rawValue,
             "settingsCommand": settingsCommand(in: NSApp.mainMenu) != nil,
             "settingsWindows": NSApp.windows.filter { $0.identifier?.rawValue == "on-air.settings" && $0.isVisible }.map(\.windowNumber),
             "settingsNotes": settingsModel?.notes ?? "",
@@ -510,7 +548,7 @@ final class FixtureTranscriber: Transcribing {
     func begin() { begins += 1; audioBytes = 0 }
     func append(_ pcm: Data) { audioBytes += pcm.count }
     func finish() async throws -> String { finishes += 1; return try await response() }
-    func retry(_ pcm: Data) async throws -> String { retries += 1; return try await response() }
+    func retry(_ pcm: Data) async throws -> String { retries += 1; audioBytes = pcm.count; return try await response() }
     private func response() async throws -> String {
         try await Task.sleep(for: .seconds(delay))
         if fail { throw TranscriptionError.timeout }
