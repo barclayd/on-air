@@ -23,6 +23,7 @@ protocol DestinationAccess: AnyObject {
     var canRestore: Bool { get }
     var diagnosticDescription: String { get }
     func condition() -> DestinationCondition
+    func pasteSnapshot() -> PasteSnapshot?
     func requestFocus() -> Bool
     func focusOriginalField()
     func observe(change: @escaping () -> Void, interaction: @escaping () -> Void)
@@ -30,10 +31,28 @@ protocol DestinationAccess: AnyObject {
 }
 
 extension DestinationAccess {
+    func pasteSnapshot() -> PasteSnapshot? { nil }
     var diagnosticDescription: String { "fixture pid=\(processIdentifier)" }
 }
 
 enum DestinationCondition: String { case ready, interrupted, unverified, unavailable }
+
+/// Only for a single, already prepared paste. Never keep the text or compare
+/// against Fn-down, when a terminal or live document may still be changing.
+struct PasteSnapshot {
+    static let limit = 65_536
+    private let digest: SHA256.Digest
+    let caret: Int
+
+    init?(value: String, length: Int, range: CFRange) {
+        guard (0...Self.limit).contains(length), value.utf16.count == length,
+              range.length == 0, (0...length).contains(range.location) else { return nil }
+        digest = SHA256.hash(data: Data(value.utf8))
+        caret = range.location
+    }
+
+    func textChanged(from before: Self) -> Bool { digest != before.digest }
+}
 
 /// A caret can move when an app updates its document or terminal output. That
 /// does not change the intended field. A replacement selection is different:
@@ -65,6 +84,7 @@ final class DictationDestination {
     private var invalidated = false
     private var interactionCount = 0
     private var preparedAtInteraction: Int?
+    private var interruptedAfterPreparation = false
     private var firstUnavailable: String?
 
     init(access: any DestinationAccess) {
@@ -87,6 +107,7 @@ final class DictationDestination {
 
     private func refresh() {
         condition = access.condition()
+        if preparedAtInteraction != nil && condition != .ready { interruptedAfterPreparation = true }
         // A confirmed invalid target stays disqualified, even if later restored.
         // A temporary AX messaging failure is unverified and can be retried.
         if condition == .unavailable {
@@ -128,9 +149,20 @@ final class DictationDestination {
                 do { try await Task.sleep(for: .milliseconds(40)) } catch { return fail("restoration_cancelled") }
             }
         }
+        // A successful activation request can settle after the last focus attempt.
+        // Give the original field a short grace period without stealing focus again.
+        if condition != .ready {
+            for _ in 0..<5 {
+                guard !invalidated, !changed, interactionCount == generation else { return false }
+                do { try await Task.sleep(for: .milliseconds(60)) } catch { return false }
+                refresh()
+                if condition == .ready { break }
+            }
+        }
         guard !invalidated, !changed, !Task.isCancelled, interactionCount == generation,
               access.condition() == .ready else { return fail("final_focus_not_ready") }
         preparedAtInteraction = generation
+        interruptedAfterPreparation = false
         DictationDiagnostics.record("Destination prepared: \(access.diagnosticDescription) interactions=\(interactionCount)")
         return true
     }
@@ -140,6 +172,28 @@ final class DictationDestination {
         let ready = !invalidated && !changed && !Task.isCancelled && preparedAtInteraction == interactionCount && access.condition() == .ready
         if !ready { return fail("pre_insertion_validation_failed") }
         return true
+    }
+
+    /// A posted shortcut is not a delivery receipt. Only replay an unchanged,
+    /// measurable caret insertion after allowing a slow editor another interval.
+    func deliverPaste(post: () -> Bool,
+                      settle: () async throws -> Void = { try await Task.sleep(for: .milliseconds(350)) }) async -> Bool {
+        guard isReadyForInsertion() else { return false }
+        let before = access.pasteSnapshot()
+        guard isReadyForInsertion(), post() else { return false }
+        do { try await settle() } catch { return false }
+        // Keep one-shot delivery for unsupported fields and replacement selections.
+        guard let before else { return true }
+        for check in 0...2 {
+            guard isReadyForInsertion(), let current = access.pasteSnapshot() else { return false }
+            if current.textChanged(from: before) { return true }
+            guard check < 2, !interruptedAfterPreparation, current.caret == before.caret else { return false }
+            if check == 1 {
+                guard isReadyForInsertion(), post() else { return false }
+            }
+            do { try await settle() } catch { return false }
+        }
+        return false
     }
 
     private func fail(_ reason: StaticString) -> Bool {
@@ -258,6 +312,17 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
         return result
     }
 
+    func pasteSnapshot() -> PasteSnapshot? {
+        // Called only after condition() has revalidated the non-secure, focused
+        // target. Skip large or partially exposed documents and replacements.
+        guard window != nil, selection.range?.length == 0,
+              let range = reader.range(element), range.length == 0,
+              let count = reader.attribute(element, kAXNumberOfCharactersAttribute) as? Int,
+              (0...PasteSnapshot.limit).contains(count),
+              let value = reader.attribute(element, kAXValueAttribute) as? String else { return nil }
+        return PasteSnapshot(value: value, length: count, range: range)
+    }
+
     func requestFocus() -> Bool {
         guard canRestore else { return false }
         let accepted = application.isActive || application.activate()
@@ -314,7 +379,12 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
         }
     }
 
+    // Only ignore the specific Cmd-V events On Air posts, never a physical paste.
+    static let pasteEventID = Int64.random(in: 1...Int64.max)
+
     private func observedInput(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 9,
+           event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.pasteEventID { return }
         // Keyboard input into the original field changes the user's editing
         // context. Background app updates and navigation elsewhere do not.
         if event.type == .keyDown, application.isActive,
@@ -372,8 +442,7 @@ private final class DestinationAXReader {
     }
     func selectedTextDigest(_ element: AXUIElement) -> SHA256.Digest? {
         guard let value = attribute(element, kAXSelectedTextAttribute) as? String, value.utf8.count <= 1_048_576 else { return nil }
-        // Only replacement selections need a text snapshot. Never read/hash the
-        // whole field: terminal output and dynamic documents legitimately change.
+        // During recording only the selected words must remain unchanged.
         return SHA256.hash(data: Data(value.utf8))
     }
 }

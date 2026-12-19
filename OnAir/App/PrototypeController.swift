@@ -112,7 +112,7 @@ final class PrototypeController {
             else { self.endHold(discard: discard) }
         }
         keys.start()
-        if mode != .file { transcriber.warm() }
+        if mode.isLive { transcriber.warm() }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspend), name: name, object: nil)
         }
@@ -128,13 +128,23 @@ final class PrototypeController {
         NotificationCenter.default.removeObserver(self)
     }
 
+    var canSelectMode: Bool { phase == .idle && !calibration.active }
+
+    func preferredMode(for model: DictationModel) -> DictationMode {
+        DictationMode.preferred(model, in: defaults)
+    }
+
+    var modelComparison: [DictationMode] {
+        DictationModel.allCases.map { preferredMode(for: $0) }
+    }
+
     func selectMode(_ newMode: DictationMode) {
-        guard phase == .idle, !calibration.active, mode != newMode else { return }
+        guard canSelectMode, mode != newMode else { return }
         transcriber.shutdown()
         mode = newMode
-        defaults.set(mode.rawValue, forKey: DictationMode.preference)
+        mode.save(in: defaults)
         transcriber = makeTranscriber(mode)
-        if mode != .file { transcriber.warm() }
+        if mode.isLive { transcriber.warm() }
     }
 
     func settingsDidChange() {
@@ -149,7 +159,7 @@ final class PrototypeController {
         transcriber.cancel()
         if issue == TranscriptionError.credentials.localizedDescription ||
             issue == TranscriptionError.rejected("invalid_api_key").localizedDescription { issue = nil }
-        if mode != .file { transcriber.warm() }
+        if mode.isLive { transcriber.warm() }
     }
 
     private func beginHold() {
@@ -174,7 +184,7 @@ final class PrototypeController {
             phase = .idle; holdID = nil
             return
         }
-        if mode != .file { transcriber.begin() }
+        if mode.isLive { transcriber.begin() }
         logger.info("Fn hold began")
         switch microphoneAuthorization.status {
         case .authorized: startMeter(for: id)
@@ -208,7 +218,7 @@ final class PrototypeController {
             }, onAudio: { [weak self] packet in
                 Task { @MainActor in
                     guard let self, self.holdID == id, self.phase == .listening else { return }
-                    if self.mode != .file { self.stream.receive(packet, send: self.transcriber.append) }
+                    if self.mode.isLive { self.stream.receive(packet, send: self.transcriber.append) }
                 }
             })
         } catch {
@@ -239,10 +249,10 @@ final class PrototypeController {
             fade()
             return
         }
-        if mode != .file { stream.finish(audio, send: transcriber.append) }
+        if mode.isLive { stream.finish(audio, send: transcriber.append) }
         phase = .processing
         logger.info("Fn released: awaiting final transcript")
-        complete(audio: audio, retry: mode == .file)
+        complete(audio: audio, retry: !mode.isLive)
     }
 
     private func complete(audio: Data, retry: Bool) {
@@ -328,7 +338,7 @@ final class PrototypeController {
             self.phase = .idle
             self.overlay.hide()
             self.applyPendingConfigurationIfIdle()
-            if self.mode != .file { self.transcriber.warm() }
+            if self.mode.isLive { self.transcriber.warm() }
         }
     }
 

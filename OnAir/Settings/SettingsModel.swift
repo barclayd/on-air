@@ -11,10 +11,9 @@ protocol APIKeyVerifying {
 
 struct OpenAIKeyVerifier: APIKeyVerifying {
     func verify(_ key: String) async throws {
-        let client = OpenAITranscriber(key: { key }, notes: { "" })
+        let client = OpenAITranscriber(key: { key }, model: DictationMode.load(.standard).configuration)
         defer { client.shutdown() }
-        // Authenticate and configure the real transcription model. No microphone,
-        // audio append, or transcript request is involved in this check.
+        // Authenticate without microphone access or a paid transcription.
         try await client.verifyConnection()
     }
 }
@@ -133,6 +132,11 @@ final class SettingsModel {
         verify(key, save: true)
     }
 
+    func modelChanged() {
+        if maskedKey != nil { retryStoredVerification() }
+        else if verifying { cancelVerification() }
+    }
+
     func retryStoredVerification() {
         loaded = false
         appear()
@@ -205,6 +209,8 @@ final class SettingsModel {
             return "OpenAI didn’t accept this key. Check it and try again."
         case .rejected(let code) where ["insufficient_quota", "rate_limit_exceeded", "429"].contains(code):
             return "OpenAI’s usage limit was reached. Check your billing or try again shortly."
+        case .rejected(let code) where ["403", "404"].contains(code):
+            return "This key can’t access the selected model. Check permissions or choose another model."
         case .rejected: return "This key couldn’t access transcription. Check its OpenAI permissions."
         default: return "Couldn’t reach OpenAI. Check your connection and try again."
         }

@@ -4,7 +4,7 @@ A native macOS dictation app with the visual design from the supplied On Air fil
 
 The iOS 18+ internal beta includes a voice keyboard, Live Activity and bring-your-own OpenAI key setup. See [beta setup and current validation](docs/IOS-BETA.md) and the [approved implementation plan](docs/IOS-BETA-PLAN.md). Physical dictation acceptance is still in progress; this is not a public App Store release.
 
-By default, audio streams to `gpt-live-transcribe` while fn is held, using low delay, English, and the hint **ALM**. There is no separate AI rewrite step. Failed recordings can be retried with `gpt-transcribe`. Audio is held only in memory, never written to disk.
+By default, audio streams to `gpt-live-transcribe` while fn is held, using low delay, English, and the hint **ALM**. Choose **Settings → Dictation model** to change this on your Mac. Each ordinary dictation uses one model. On Air keeps audio in memory and skips any separate rewrite pass.
 
 A local Swift rule formats clear dotted version numbers before insertion or Copy: **one dot two dot six → 1.2.6**. It requires at least three numeric components and a spoken “dot”, supports mixed words/digits and English number words through 999, and preserves surrounding text. Two-component phrases and unsupported/ambiguous number components stay unchanged. No additional API call is made.
 
@@ -26,21 +26,32 @@ The menu bar provides status, **Settings…**, **Quit On Air**, and **Copy trans
 
 ## Calibrate dictation on Mac
 
-After setup, open **Calibrate Dictation…** from the menu bar. **Start calibration** prepares three live connections. Hold fn and read each sentence naturally, then release. Each take uses up to four billable OpenAI transcriptions with your Dictation notes. The three live requests use low, medium and high delay. **After release** sends the same recording to `gpt-transcribe` when you let go. Higher delays give live transcription more context.
+After setup, open **Calibrate Dictation…** from the menu bar. Choose a comparison before **Start calibration**. Hold fn, read the sentence naturally, then release. Each take sends the same audio and your Dictation notes to OpenAI for each selected option.
+
+* **Live delays + GPT Transcribe** compares low, medium and high delay with GPT Transcribe for up to four paid requests per take.
+* **All three models** compares GPT Live Transcribe, GPT Transcribe and GPT-6.3 Astra for up to three paid requests per take. It uses your saved Live delay and Extra thinking settings.
 
 * Mark whether each changed transcript kept your meaning. Look especially for dropped negatives, swapped steps and incorrect names. Exact matches are scored automatically. Use **Retake** if you misread a sentence. Repeating a take uses additional credit.
 * Choose **See results** between sentences or finish all 24. Compare meaning first, then word errors, missing results and the median time from release to final text. **Copy scores** copies aggregate numbers and mode names only.
-* Choose an everyday mode only if you want to change this Mac. It takes effect on the next dictation and persists across launches. You can restore **Live · Low** from the same window without running another session.
+* Choose an everyday mode only if you want to change this Mac. It takes effect on the next dictation and persists across launches. You can restore **GPT Live Transcribe** with **Low** delay from the same window without running another session.
 
 Calibration never pastes a result. Leaving the window during recording discards the take. Audio already streamed to OpenAI cannot be recalled. On Air keeps the current comparison in memory and discards the text when you advance. Closing the window clears the session. No recordings, transcripts or scores are added to the project or shared with other users.
 
 ## Settings
 
-The native settings window follows the supplied On Air Settings design: a compact dark window with dictation notes, glow intensity, and an OpenAI API key.
+Choose a **Dictation model** between dictations. Changes save on this Mac. Switching back restores the last option you used with that model. Upgrading preserves existing calibration choices.
 
-- **Dictation notes** save automatically on this Mac and supplement the transcription context for both live dictation and retry. Keep them concise (up to 1,000 characters). Oversized edits show an error and preserve the previous usable notes. Changes apply to the next dictation without interrupting a current hold or finalisation.
+| Model | When On Air sends audio to OpenAI | Options |
+| --- | --- | --- |
+| GPT Live Transcribe (`gpt-live-transcribe`) | While you hold fn | Low (default), Medium, High or Extra high delay. Higher delays allow more context. |
+| GPT Transcribe (`gpt-transcribe`) | One full recording on release | No additional settings |
+| GPT-6.3 Astra (`gpt-6.3-astra`) | One full recording on release via Responses with `store: false` | **Extra thinking** raises reasoning effort from low to high. It can take longer and use more API credit. |
+
+Each model uses your OpenAI key. Model availability and pricing depend on your OpenAI account. You can compare your options in **Calibrate Dictation…** without changing your everyday choice.
+
+- **Dictation notes** save automatically on this Mac and supplement the transcription context for each model and retry. Keep them concise (up to 1,000 characters). Oversized edits show an error and preserve the previous usable notes. Changes apply to the next dictation without interrupting a current hold or finalisation.
 - **Glow intensity** offers eleven levels displayed as 0% (faint) to 100% (fuller), with the original appearance at 50%. The preview uses no microphone. Changes save automatically, apply smoothly during a hold, and respect Reduce Motion; the blue finishing animation stays unchanged.
-- **Verify** checks the key against the configured OpenAI transcription session without opening the microphone or sending audio. Only accepted keys are saved to Keychain. Existing stored keys are rechecked when Settings opens; offline/error states do not claim verification.
+- **Verify** checks a live session or looks up the selected recording model without opening the microphone or sending audio. Model lookup checks visibility only. Only accepted keys are saved to Keychain. Settings rechecks stored keys on opening and when you switch models.
 - **Show / Hide** reveals only the draft key. A saved key shows its last four characters. **Remove** deletes On Air’s Keychain entry and prevents the legacy `~/.env` fallback from re-importing it; it does not revoke the key at OpenAI or modify `~/.env`.
 
 Notes are context hints, not a separate AI cleanup step or a guarantee of exact wording. The local version-number formatter still runs after transcription.
@@ -53,7 +64,7 @@ On first launch, a native setup window follows the supplied On Air Onboarding de
 
 1. **Microphone** requests the native permission when its switch is clicked. Previously denied access opens Privacy & Security → Microphone; restricted access explains that administrator help is needed.
 2. **Accessibility** opens the relevant privacy pane so you can enable On Air. On macOS 27 this pane is named **Device Control and Data Access**. Accessibility covers both the existing global fn monitor and pasting; On Air does not request separate Input Monitoring access.
-3. **OpenAI API key** is saved in Keychain only after actual transcription-session verification. Existing keys are reused and verified automatically. There is no recording or audio transmission during verification.
+3. **OpenAI API key** is saved in Keychain after checking access for the selected model. Existing keys are reused and verified automatically. There is no recording or audio transmission during verification.
 
 These are the only required setup tasks. The next screen also offers **Dictation notes — Optional**, above the API key as in the design. Notes can be left blank and save immediately to the same preference shown in Settings. Already-granted permissions are skipped; a stored key is verified automatically, then **Continue** leaves time to review notes. Existing notes and credentials are preserved.
 
@@ -75,10 +86,11 @@ Completed setup is remembered. Subsequent launches reopen setup if a required pe
 - Sleep, session lock, or a display configuration change clears the overlay and stops capture.
 - The red glow subtly varies its height and pulse intensity across the screen. Voice level drives the strength; a smooth decorative drift gives each hold a different starting balance. This is not sound-source tracking.
 - Reduce Motion uses a quiet, static glow and line with colour/opacity transitions.
-- Fn-down fixes the destination for that dictation. Clicking another app or another field while recording or awaiting transcription does not retarget the words. Once the final transcript is ready, On Air makes one bounded attempt to restore the original app, window and field, verifies the target, then pastes. Background text updates and moving caret offsets do not invalidate the original field; replacement selections must still contain the same selected words at the same range. Temporary accessibility failures are retried within that bounded attempt. It never forces focus back during recording. Keyboard input into the original field, changed replacement selections, closed windows, secure fields, unverifiable targets and fresh input during restoration use the existing **Copy transcript** action. The recording UI is unchanged.
+- Fn-down fixes the destination for that dictation. Clicking another app or another field while recording or awaiting transcription does not retarget the words. Once the final transcript is ready, On Air makes one bounded attempt to restore the original app, window and field, gives delayed activation time to settle, verifies the target, then pastes. Background text updates and moving caret offsets do not invalidate the original field; replacement selections must still contain the same selected words at the same range. Temporary accessibility failures are retried within that bounded attempt. It never forces focus back during recording. Keyboard input into the original field, changed replacement selections, closed windows, secure fields, unverifiable targets and fresh input during restoration use the existing **Copy transcript** action. The recording UI is unchanged.
 - Clipboard items and formats are restored after ⌘V; a newer user copy is never overwritten.
+- For an ordinary caret insertion in a readable field of up to 65,536 UTF-16 units, On Air compares a temporary in-memory fingerprint of the field immediately before and after paste. If the text and caret are still unchanged after two 350 ms intervals, it tries once more. It rechecks the original field, keyboard and clipboard before sending. New input, a focus interruption or an uncertain result prevents replay. A second miss leaves **Copy transcript** available. Large fields, unreadable fields, replacement selections and direct Unicode input keep single-attempt delivery. Field text and fingerprints stay on the Mac and are never logged or saved.
 - If the clipboard cannot be fully preserved, ordinary single-line dictation uses Unicode keyboard input without changing the clipboard. Multiline/control text uses **Copy transcript** instead. The same destination and modifier checks apply; compatibility of direct input depends on the receiving app.
-- On API failure or a 20-second finalisation timeout, one failed clip stays in memory for up to five minutes for **Retry transcription**. Retry never activates the microphone. A new hold, success, sleep/lock, or quitting clears the failed audio. Up to five uninserted transcripts stay in memory for five minutes each, including across new holds and successful dictations; **Copy transcript** consumes them oldest first. Sleep/lock or quitting clears them. No transcript history is written to disk.
+- On API failure or timeout (20 seconds for transcription, 90 seconds for Astra), one failed clip stays in memory for up to five minutes for **Retry transcription**. Retry uses Astra when selected and GPT Transcribe otherwise. You can switch models before retrying. Retry never activates the microphone. A new hold, success, sleep/lock, or quitting clears the failed audio. Up to five uninserted transcripts stay in memory for five minutes each, including across new holds and successful dictations; **Copy transcript** consumes them oldest first. Sleep/lock or quitting clears them. No transcript history is written to disk.
 - Capture retention is bounded to eight minutes per hold; ordinary dictations are expected to be 10–60 seconds. The socket stays warm while the app is running; the microphone does not.
 
 ## Release pipeline
@@ -93,7 +105,7 @@ Each release includes a versioned DMG and an identical `On-Air.dmg` for the webs
 Tools/test.sh
 ```
 
-Runs 70 app-process E2E tests and two visual regression tests covering twelve reference images and the glow intensity scale, plus checks for onboarding, settings, credential parsing, PCM/WAV framing, version formatting, clipboard preservation, and focus recovery. Coverage includes first-launch setup, permission denial/revocation, key-gated readiness, preservation of saved notes/keys, automatic reuse of existing access, optional notes review and validation, shared-window lifecycle, native Settings commands, notes persistence, key verification/removal, safe settings changes during dictation, final-only pasting, formatted versions in live/retry/Copy results, changed focus, failure/retry, fn handling, permissions, lifecycle interruptions, and native overlay rendering. Each E2E test launches a fresh app with controlled keyboard, microphone, transcription, credentials, and insertion inputs. It does not record you or call OpenAI. Test controls are excluded from normal Debug and Release builds.
+Runs app-process E2E tests and two visual regression tests covering twelve reference images and the glow intensity scale, plus checks for onboarding, settings, credential parsing, PCM/WAV framing, version formatting, clipboard preservation, and focus recovery. Coverage includes first-launch setup, permission denial/revocation, key-gated readiness, preservation of saved notes/keys, automatic reuse of existing access, optional notes review and validation, shared-window lifecycle, native Settings commands, notes persistence, key verification/removal, safe settings changes during dictation, final-only pasting, formatted versions in live/retry/Copy results, changed focus, failure/retry, fn handling, permissions, lifecycle interruptions, and native overlay rendering. Each E2E test launches a fresh app with controlled keyboard, microphone, transcription, credentials, and insertion inputs. It does not record you or call OpenAI. Test controls are excluded from normal Debug and Release builds.
 
 Requires Xcode and a logged-in macOS desktop session. Test logs and window captures go to `.build/e2e/`. See [testing documentation](docs/TESTING.md) for coverage, limitations, focused runs, and updating visual references.
 

@@ -51,6 +51,33 @@ final class CalibrationE2ETests: XCTestCase {
         XCTAssertEqual(pasted.number("calibrationFiles"), 1)
     }
 
+    func testCompareModelsUsesSavedOptionsAndIdenticalAudio() throws {
+        try open()
+        try app.send("selectMode", ["mode": "xhigh"])
+        try app.send("selectMode", ["mode": "astraThinking"])
+        let armed = try app.send("startModelComparison")
+        XCTAssertEqual(armed.raw["calibrationModes"] as? [String], ["xhigh", "file", "astraThinking"])
+        XCTAssertEqual(try app.send("useFile").raw["mode"] as? String, "astraThinking")
+        try app.down()
+        try app.remains("recording one take", for: 0.3) { $0.bool("meterRunning") && $0.number("starts") == 1 }
+        try app.up()
+        let result = try app.wait("three answers") { $0.raw["calibration"] as? String == "review" }
+        XCTAssertEqual(result.number("calibrationFinishes"), 1)
+        XCTAssertEqual(result.number("calibrationFiles"), 2)
+        let lengths = try XCTUnwrap(result.raw["calibrationBytes"] as? [Int])
+        XCTAssertEqual(lengths.count, 3)
+        XCTAssertGreaterThan(lengths.min() ?? 0, 4800)
+        XCTAssertEqual(Set(lengths).count, 1)
+        XCTAssertTrue(result.bool("calibrationRated"))
+        XCTAssertEqual(result.number("pasteCount"), 0)
+        try app.send("scoreCalibration")
+        let summary = try app.send("finishCalibration")
+        XCTAssertEqual(summary.number("calibrationScored"), 1)
+        XCTAssertTrue(summary.bool("calibrationReportSafe"))
+        XCTAssertEqual(summary.raw["mode"] as? String, "astraThinking")
+        try app.send("renderCalibration")
+    }
+
     func testRetakeAndFinishAllSamplesWithOneMissingMode() throws {
         try open()
         try app.send("startCalibration")

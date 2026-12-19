@@ -9,6 +9,7 @@ final class CalibrationModel {
     enum Stage: String { case intro, ready, recording, comparing, review, summary }
     private(set) var stage = Stage.intro
     var focused = false
+    private(set) var modes = DictationMode.originalComparison
     private(set) var index = 0
     private(set) var notice: String?
     private(set) var results: [DictationMode: CalibrationResult] = [:]
@@ -16,9 +17,9 @@ final class CalibrationModel {
     private(set) var level = 0.0
     var count: Int { CalibrationScript.sentences.count }
     var reference: String { CalibrationScript.sentences[index] }
-    var completed: Int { scores[.low]?.attempts ?? 0 }
+    var completed: Int { scores.values.first?.attempts ?? 0 }
     var canScore: Bool {
-        stage == .review && results.count == DictationMode.allCases.count &&
+        stage == .review && results.count == modes.count &&
             results.values.allSatisfy { $0.meaning != nil }
     }
     var active: Bool { stage != .intro && stage != .summary }
@@ -37,18 +38,19 @@ final class CalibrationModel {
         self.makeClient = makeClient
     }
 
-    func start() {
+    func start(modes: [DictationMode] = DictationMode.originalComparison) {
         guard stage == .intro else { return }
         reset()
+        self.modes = modes
         stage = .ready
         prepareClients()
     }
 
     private func prepareClients() {
-        for mode in DictationMode.allCases {
+        for mode in modes {
             let client = makeClient(mode)
             clients[mode] = client
-            if mode != .file { client.warm() }
+            if mode.isLive { client.warm() }
         }
     }
 
@@ -60,7 +62,7 @@ final class CalibrationModel {
         let id = UUID()
         generation = id
         started = ProcessInfo.processInfo.systemUptime
-        for (mode, client) in clients where mode != .file { client.begin() }
+        for (mode, client) in clients where mode.isLive { client.begin() }
         do {
             try meter.start(onLevel: { [weak self] level in
                 Task { @MainActor in
@@ -90,7 +92,7 @@ final class CalibrationModel {
     }
 
     private func broadcast(_ data: Data) {
-        for (mode, client) in clients where mode != .file { client.append(data) }
+        for (mode, client) in clients where mode.isLive { client.append(data) }
     }
 
     func release(shortcut: Bool) {
@@ -110,11 +112,11 @@ final class CalibrationModel {
         for (mode, client) in clients {
             work.append(Task { [weak self] in
                 guard !Task.isCancelled else { return }
-                let text = try? await (mode == .file ? client.retry(pcm) : client.finish())
+                let text = try? await (mode.isLive ? client.finish() : client.retry(pcm))
                 let elapsed = ProcessInfo.processInfo.systemUptime - released
                 guard let self, self.generation == id, !Task.isCancelled else { return }
                 self.results[mode] = CalibrationResult(text, reference: self.reference, seconds: elapsed)
-                if self.results.count == DictationMode.allCases.count {
+                if self.results.count == self.modes.count {
                     self.stage = .review
                     self.work.removeAll()
                 }
@@ -125,7 +127,7 @@ final class CalibrationModel {
     func judge(_ mode: DictationMode, preserved: Bool) {
         guard stage == .review, let text = results[mode]?.text, !text.isEmpty, text != reference else { return }
         // Identical responses should always receive the same decision.
-        for other in DictationMode.allCases where results[other]?.text == text {
+        for other in modes where results[other]?.text == text {
             results[other]?.meaning = preserved
         }
     }
@@ -187,7 +189,7 @@ final class CalibrationModel {
 
 extension CalibrationModel {
     var scoreReport: String {
-        let rows = DictationMode.allCases.compactMap { mode -> String? in
+        let rows = modes.compactMap { mode -> String? in
             guard let score = scores[mode] else { return nil }
             return "\(mode.label) | \(score.preserved)/\(score.attempts) | \(score.exact)/\(score.attempts) | \(score.errorRate) | \(score.median) | \(score.missing)"
         }

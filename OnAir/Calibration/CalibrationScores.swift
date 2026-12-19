@@ -3,27 +3,87 @@ import OnAirCore
 #endif
 import Foundation
 
+enum DictationModel: String, CaseIterable, Identifiable {
+    case live = "GPT Live Transcribe"
+    case file = "GPT Transcribe"
+    case astra = "GPT-6.3 Astra"
+
+    var id: Self { self }
+}
+
+/// Keep the original raw values so upgrades preserve the previous calibration choice.
 enum DictationMode: String, CaseIterable, Identifiable {
-    case low, medium, high, file
+    case low, medium, high, xhigh, file, astra, astraThinking
     var id: Self { self }
     static let preference = "dictationMode"
+    static let delays: [Self] = [.low, .medium, .high, .xhigh]
+    static let originalComparison: [Self] = [.low, .medium, .high, .file]
 
+    var model: DictationModel {
+        switch self {
+        case .low, .medium, .high, .xhigh: .live
+        case .file: .file
+        case .astra, .astraThinking: .astra
+        }
+    }
+
+    var isLive: Bool { model == .live }
     var label: String {
         switch self {
         case .low: "Live · Low"
         case .medium: "Live · Medium"
         case .high: "Live · High"
-        case .file: "After release"
+        case .xhigh: "Live · Extra high"
+        case .file: "GPT Transcribe"
+        case .astra: "Astra"
+        case .astraThinking: "Astra · Extra"
         }
+    }
+
+    var delayLabel: String {
+        self == .xhigh ? "Extra high" : rawValue.capitalized
     }
 
     static func load(_ defaults: UserDefaults) -> Self {
         Self(rawValue: defaults.string(forKey: preference) ?? "") ?? .low
     }
 
-    @MainActor func client(session: URLSession = .shared) -> OpenAITranscriber {
-        OpenAITranscriber(key: APIKeyStore.load, session: session,
-                          delay: OpenAITranscriber.Delay(rawValue: rawValue) ?? .low,
+    private static func key(for model: DictationModel) -> String? {
+        switch model {
+        case .live: "lastLiveDelay"
+        case .astra: "lastAstraMode"
+        case .file: nil
+        }
+    }
+
+    static func preferred(_ model: DictationModel, in defaults: UserDefaults) -> Self {
+        guard let key = key(for: model) else { return .file }
+        let current = load(defaults)
+        if current.model == model { return current }
+        if let value = Self(rawValue: defaults.string(forKey: key) ?? ""),
+           value.model == model { return value }
+        return model == .live ? .low : .astra
+    }
+
+    func save(in defaults: UserDefaults) {
+        let previous = Self.load(defaults)
+        if previous.model != model, let key = Self.key(for: previous.model) {
+            defaults.set(previous.rawValue, forKey: key)
+        }
+        defaults.set(rawValue, forKey: Self.preference)
+    }
+
+    var configuration: OpenAITranscriber.Model {
+        switch self {
+        case .low, .medium, .high, .xhigh:
+            .live(OpenAITranscriber.Delay(rawValue: rawValue) ?? .low)
+        case .file: .transcribe
+        case .astra, .astraThinking: .astra(extraThinking: self == .astraThinking)
+        }
+    }
+
+    @MainActor func client(session: URLSession = URLSession(configuration: .ephemeral)) -> OpenAITranscriber {
+        OpenAITranscriber(key: APIKeyStore.load, session: session, model: configuration,
                           notes: { UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? "" })
     }
 }

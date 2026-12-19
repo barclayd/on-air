@@ -17,6 +17,29 @@ enum CalibrationChecks {
         defaults.set("unsupported", forKey: DictationMode.preference)
         try check(DictationMode.load(defaults) == .low, "Ignore invalid preferences")
 
+        defaults.set("medium", forKey: DictationMode.preference)
+        try check(DictationMode.preferred(.live, in: defaults) == .medium, "Preserve a legacy live choice")
+        try check(DictationMode.preferred(.astra, in: defaults) == .astra, "Astra starts at low effort")
+        DictationMode.astraThinking.save(in: defaults)
+        try check(DictationMode.preferred(.live, in: defaults) == .medium, "Restore a legacy delay")
+        DictationMode.xhigh.save(in: defaults)
+        DictationMode.file.save(in: defaults)
+        try check(DictationMode.preferred(.live, in: defaults) == .xhigh, "Restore extra high delay")
+        try check(DictationMode.preferred(.astra, in: defaults) == .astraThinking, "Restore extra thinking")
+        try check(DictationMode.load(defaults) == .file, "Each model remembers its own option")
+        for delay in DictationMode.delays {
+            guard case .live(let value) = delay.configuration else {
+                throw CoreChecks.CheckFailure(message: "Expected live configuration")
+            }
+            try check(value.rawValue == delay.rawValue, "Send selected delay")
+        }
+        for mode in [DictationMode.astra, .astraThinking] {
+            guard case .astra(let extra) = mode.configuration else {
+                throw CoreChecks.CheckFailure(message: "Expected Astra configuration")
+            }
+            try check(extra == (mode == .astraThinking), "Send selected reasoning effort")
+        }
+
         var stream = AudioStreamBuffer()
         let data = Data(0..<12)
         var delivered = Data()

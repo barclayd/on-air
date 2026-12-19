@@ -5,6 +5,7 @@ import AppKit
 import SwiftUI
 
 private enum SettingsPalette {
+    static let accent = Color(red: 1, green: 74 / 255, blue: 58 / 255)
     static let background = Color(red: 29 / 255, green: 28 / 255, blue: 27 / 255)
     static let field = Color(red: 20 / 255, green: 19 / 255, blue: 18 / 255)
     static let text = Color(red: 236 / 255, green: 233 / 255, blue: 229 / 255)
@@ -17,12 +18,13 @@ private enum SettingsPalette {
 struct SettingsView: View {
     @Bindable var model: SettingsModel
     let updates: UpdateModel
+    let controller: PrototypeController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 19) {
                     DictationNotesSettingsSection(model: model)
 
                     Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
@@ -32,13 +34,17 @@ struct SettingsView: View {
                     Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
 
                     APIKeySettingsSection(model: model)
+
+                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
+
+                    DictationModelControls(controller: controller)
                 }
-                .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 32)
+                .padding(.horizontal, 32).padding(.vertical, 18)
             }
             Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 32)
-            updatesSection.padding(.horizontal, 32).padding(.vertical, 20)
+            updatesSection.tint(SettingsPalette.accent).padding(.horizontal, 32).padding(.vertical, 16)
         }
-        .frame(width: 520, height: min(780, (NSScreen.main?.visibleFrame.height ?? 880) - 100))
+        .frame(width: 520, height: min(760, (NSScreen.main?.visibleFrame.height ?? 880) - 100))
         .foregroundStyle(SettingsPalette.text)
         .background(SettingsPalette.background.ignoresSafeArea())
         .background(SettingsWindowChrome(onClose: { model.dismiss(owner: "settings") }))
@@ -61,11 +67,12 @@ struct SettingsView: View {
             NSApp.activate(ignoringOtherApps: true)
             model.present(owner: "settings")
         }
+        .onChange(of: controller.mode.model) { model.modelChanged() }
         .onDisappear { model.dismiss(owner: "settings") }
     }
 
     private var updatesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Updates").font(.system(size: 14, weight: .semibold))
                 Spacer()
@@ -95,12 +102,108 @@ struct SettingsView: View {
 
     private var title: some View {
         HStack(spacing: 7) {
-            Circle().fill(Color(red: 1, green: 74 / 255, blue: 58 / 255))
+            Circle().fill(SettingsPalette.accent)
                 .frame(width: 6, height: 6).shadow(color: .red.opacity(0.65), radius: 4)
             Text("On Air").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color(red: 189 / 255, green: 184 / 255, blue: 178 / 255))
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct DictationModelControls: View {
+    let controller: PrototypeController
+
+    @State private var hovering = false
+
+    private var description: String {
+        switch controller.mode.model {
+        case .live: "Transcribes as you speak."
+        case .file: "Transcribes when you release fn."
+        case .astra: "Uses the full recording for context."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Dictation model").font(.system(size: 14, weight: .semibold))
+                    hint(description)
+                }
+                Spacer()
+                modelMenu
+            }
+            switch controller.mode.model {
+            case .astra:
+                Toggle(isOn: Binding(get: { controller.mode == .astraThinking },
+                                     set: { controller.selectMode($0 ? .astraThinking : .astra) })) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Extra thinking").font(.system(size: 13, weight: .medium))
+                        hint("Takes longer and may use more API credit.")
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                .tint(SettingsPalette.accent)
+                .accessibilityLabel("Extra thinking")
+                .accessibilityHint("Takes longer and may use more API credit.")
+                .accessibilityIdentifier("settings.extra-thinking")
+            case .live:
+                HStack {
+                    Text("Live delay").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    Picker("Live delay", selection: Binding(
+                        get: { controller.mode.rawValue },
+                        set: { if let mode = DictationMode(rawValue: $0) { controller.selectMode(mode) } }
+                    )) {
+                        ForEach(DictationMode.delays) { mode in Text(mode.delayLabel).tag(mode.rawValue) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().tint(SettingsPalette.accent)
+                    .help("A longer delay gives the model more context before it settles on a word.")
+                    .accessibilityIdentifier("settings.live-delay")
+                }
+            case .file: EmptyView()
+            }
+        }
+        .foregroundStyle(SettingsPalette.text)
+        .disabled(!controller.canSelectMode)
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            Picker("Dictation model", selection: Binding(
+                get: { controller.mode.model.rawValue },
+                set: { value in
+                    guard let model = DictationModel(rawValue: value) else { return }
+                    controller.selectMode(controller.preferredMode(for: model))
+                }
+            )) {
+                ForEach(DictationModel.allCases) { model in Text(model.rawValue).tag(model.rawValue) }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform").foregroundStyle(Color(red: 1, green: 0.36, blue: 0.29))
+                    .accessibilityHidden(true)
+                Text(controller.mode.model.rawValue).font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.secondary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12).frame(width: 198, height: 36)
+            .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(hovering ? 0.26 : 0.1)))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Dictation model")
+        .accessibilityValue(controller.mode.model.rawValue)
+        .accessibilityIdentifier("settings.dictation-model")
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(SettingsPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -110,7 +213,7 @@ private struct RecordingGlowSettingsSection: View {
     @State private var startedAt = ProcessInfo.processInfo.systemUptime
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Glow intensity").font(.system(size: 14, weight: .semibold))
                 Spacer()
@@ -142,7 +245,7 @@ private struct RecordingGlowSettingsSection: View {
                     GlowRenderer.draw(in: canvas, size: CGSize(width: size.width, height: height), frame: frame)
                 }
             }
-            .frame(height: 82)
+            .frame(height: 68)
             .background(SettingsPalette.field)
             .overlay(alignment: .topLeading) {
                 Text("Preview").font(.system(size: 10)).foregroundStyle(SettingsPalette.secondary.opacity(0.7)).padding(10)
@@ -189,14 +292,16 @@ struct DictationNotesSettingsSection: View {
                     .accessibilityLabel("Dictation notes")
                     .accessibilityIdentifier("settings.notes")
                 if model.notes.isEmpty {
-                    Text("Use British English and prefer numerals to written-out numbers. I’m a software engineer and often discuss frontend engineering.")
+                    Text(compact
+                        ? "Use British English and prefer numerals to written-out numbers. I’m a software engineer and often discuss frontend engineering."
+                        : "Use British English. Keep GitHub and TestFlight capitalised.")
                         .font(.system(size: 14)).lineSpacing(5)
                         .foregroundStyle(compact ? SettingsPalette.secondary.opacity(0.65) : SettingsPalette.placeholder)
                         .padding(.horizontal, 14).padding(.vertical, 12)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .frame(height: compact ? 92 : 113)
+            .frame(height: compact ? 92 : 88)
             .background(fieldBackground(focused: focus == .notes, error: model.notesError != nil))
             if let error = model.notesError { errorText(error) }
         }

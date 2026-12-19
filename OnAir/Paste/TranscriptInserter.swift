@@ -40,9 +40,6 @@ final class TranscriptInserter: TranscriptInserting {
         guard let saved = ClipboardSnapshot.capture(pasteboard) else {
             return insertWithoutClipboard(transcript, into: destination)
         }
-        guard let source = CGEventSource(stateID: .hidSystemState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else { return skip("paste event creation failed") }
         guard destination.isReadyForInsertion() else { return skip("destination changed before preparing clipboard") }
         guard pasteboard.changeCount == saved.changeCount else { return skip("clipboard changed before paste") }
         pasteboard.clearContents()
@@ -51,18 +48,22 @@ final class TranscriptInserter: TranscriptInserting {
             return skip("clipboard write failed")
         }
         let ourChange = pasteboard.changeCount
-        guard destination.isReadyForInsertion() else {
-            saved.restore(pasteboard, ifUnchanged: ourChange)
-            return skip("destination changed while preparing clipboard")
+        // Cancellation still restores the clipboard. A newer user copy always wins.
+        defer { saved.restore(pasteboard, ifUnchanged: ourChange) }
+        let delivered = await destination.deliverPaste {
+            guard pasteboard.changeCount == ourChange, CGPreflightPostEventAccess(),
+                  CGEventSource.flagsState(.combinedSessionState).intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty,
+                  let source = CGEventSource(stateID: .hidSystemState),
+                  let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else { return false }
+            for event in [down, up] {
+                event.flags = .maskCommand
+                event.setIntegerValueField(.eventSourceUserData, value: SystemDestinationAccess.pasteEventID)
+                event.postToPid(destination.processIdentifier)
+            }
+            return true
         }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
-        down.postToPid(destination.processIdentifier)
-        up.postToPid(destination.processIdentifier)
-        // Cancellation must still restore the clipboard; a newer user copy always wins.
-        try? await Task.sleep(for: .milliseconds(350))
-        saved.restore(pasteboard, ifUnchanged: ourChange)
-        return true
+        return delivered || skip("paste could not be confirmed")
     }
 
     func copy(_ transcript: String) -> Bool {
