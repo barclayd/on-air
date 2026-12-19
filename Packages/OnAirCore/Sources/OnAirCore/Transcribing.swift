@@ -22,6 +22,9 @@ public enum TranscriptionError: Error, LocalizedError {
         case .rejected(let code):
             switch code {
             case "invalid_api_key", "401": "OpenAI key was rejected"
+            #if os(macOS)
+            case "403", "404": "Check model access or choose another model in Settings"
+            #endif
             case "insufficient_quota", "rate_limit_exceeded", "429": "OpenAI limit reached — retry shortly"
             default: "OpenAI could not transcribe — retry transcription"
             }

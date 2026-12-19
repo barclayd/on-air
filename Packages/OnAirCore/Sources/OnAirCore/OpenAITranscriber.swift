@@ -5,8 +5,11 @@ import OSLog
 /// A cancelled/failed turn closes its socket, preventing late events entering a later hold.
 @MainActor
 public final class OpenAITranscriber: Transcribing {
-    public enum Delay: String, Sendable { case low, medium, high }
-    private let delay: Delay
+    public enum Delay: String, Sendable { case low, medium, high, xhigh }
+    public enum Model: Sendable {
+        case live(Delay), transcribe, astra(extraThinking: Bool)
+    }
+    private let model: Model
     private let key: () throws -> String
     private let notes: () -> String
     private var connectionPrompt: String?
@@ -30,15 +33,22 @@ public final class OpenAITranscriber: Transcribing {
 
     public init(key: @escaping () throws -> String, session: URLSession = .shared,
          endpoint: URL = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!,
-         delay: Delay = .low, notes: @escaping () -> String = { "" }) {
+         model: Model = .live(.low), notes: @escaping () -> String = { "" }) {
         self.key = key
         self.notes = notes
-        self.delay = delay
+        self.model = model
         self.session = session
         self.endpoint = endpoint
     }
 
+    public convenience init(key: @escaping () throws -> String, session: URLSession = .shared,
+                            endpoint: URL = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!,
+                            delay: Delay, notes: @escaping () -> String = { "" }) {
+        self.init(key: key, session: session, endpoint: endpoint, model: .live(delay), notes: notes)
+    }
+
     public func warm() {
+        guard case .live = model else { return }
         refreshPromptIfIdle()
         _ = ensureConnection()
         guard maintenance == nil else { return }
@@ -64,6 +74,7 @@ public final class OpenAITranscriber: Transcribing {
     }
 
     private func ensureConnection() -> Task<Void, Error> {
+        guard case .live(let delay) = model else { return Task { throw TranscriptionError.connection } }
         if let connection { return connection }
         let id = generation
         let prompt = DictationPreferences.prompt(notes: notes())
@@ -93,7 +104,7 @@ public final class OpenAITranscriber: Transcribing {
                     "type": "session.update", "session": ["type": "transcription", "audio": ["input": [
                         "format": ["type": "audio/pcm", "rate": 24_000],
                         "transcription": ["model": "gpt-live-transcribe", "languages": ["en"],
-                            "keywords": ["ALM"], "delay": self.delay.rawValue,
+                            "keywords": ["ALM"], "delay": delay.rawValue,
                             "prompt": prompt],
                         "turn_detection": NSNull(),
                     ]]],
@@ -128,6 +139,7 @@ public final class OpenAITranscriber: Transcribing {
     }
 
     public func begin() {
+        guard case .live = model else { return }
         if turn != nil { cancel() }
         refreshPromptIfIdle()
         turn = UUID()
@@ -227,16 +239,36 @@ public final class OpenAITranscriber: Transcribing {
 
     public func retry(_ pcm: Data) async throws -> String {
         guard !pcm.isEmpty else { throw TranscriptionError.noAudio }
-        return try await FileTranscription.transcribe(pcm: pcm, key: key(), session: session,
-            prompt: DictationPreferences.prompt(notes: notes()))
+        let prompt = DictationPreferences.prompt(notes: notes())
+        switch model {
+        case .live, .transcribe:
+            return try await FileTranscription.transcribe(pcm: pcm, key: key(), session: session, prompt: prompt)
+        case .astra(let extraThinking):
+            return try await AstraTranscription.transcribe(pcm: pcm, key: key(), session: session,
+                                                          prompt: prompt, extraThinking: extraThinking)
+        }
     }
 
     public func verifyConnection() async throws {
-        try await withTaskCancellationHandler {
-            try await ensureConnection().value
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.shutdown() }
+        let id: String
+        switch model {
+        case .live:
+            try await withTaskCancellationHandler {
+                try await ensureConnection().value
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.shutdown() }
+            }
+            return
+        case .transcribe: id = FileTranscription.model
+        case .astra: id = AstraTranscription.model
         }
+        // Check model access without making a billable transcription or sending audio.
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/models/" + id)!)
+        request.setValue("Bearer \(try key())", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        let data = try await RecordingRequest.send(request, session: session)
+        guard let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              info["id"] as? String == id else { throw TranscriptionError.invalidResponse }
     }
 
     private func refreshPromptIfIdle() {
@@ -302,11 +334,13 @@ public final class OpenAITranscriber: Transcribing {
 }
 
 public enum FileTranscription {
+    static let model = "gpt-transcribe"
+
     public static func transcribe(pcm: Data, key: String, session: URLSession,
                            prompt: String = DictationPreferences.basePrompt) async throws -> String {
         let boundary = UUID().uuidString
         var body = Data()
-        for (name, value) in [("model", "gpt-transcribe"), ("languages[]", "en"),
+        for (name, value) in [("model", model), ("languages[]", "en"),
                               ("keywords[]", "ALM"), ("prompt", prompt)] {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
@@ -319,15 +353,10 @@ public enum FileTranscription {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 20
         request.httpBody = body
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw TranscriptionError.invalidResponse }
-            guard (200..<300).contains(http.statusCode) else { throw TranscriptionError.rejected(String(http.statusCode)) }
-            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let text = object["text"] as? String else { throw TranscriptionError.invalidResponse }
-            return text
-        } catch let error as TranscriptionError { throw error }
-        catch { if Task.isCancelled { throw CancellationError() }; throw TranscriptionError.connection }
+        let data = try await RecordingRequest.send(request, session: session)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = object["text"] as? String else { throw TranscriptionError.invalidResponse }
+        return text
     }
 
     public static func wav(_ pcm: Data) -> Data {
