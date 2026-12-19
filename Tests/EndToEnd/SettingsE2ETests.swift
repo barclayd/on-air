@@ -30,6 +30,40 @@ final class SettingsE2ETests: XCTestCase {
         XCTAssertTrue(closed.idle)
     }
 
+    func testDictationModelsRememberEachOptionAndUseOneRequest() throws {
+        let initial = try launchAndOpen()
+        XCTAssertEqual(initial.raw["mode"] as? String, "low")
+        func capture(_ mode: String) throws {
+            try app.remains("settings show \(mode)", for: 0.3) { $0.raw["mode"] as? String == mode }
+            try app.send("renderSettings")
+            try FileManager.default.copyItem(at: app.directory.appendingPathComponent("settings.png"),
+                                            to: app.directory.appendingPathComponent("settings-\(mode).png"))
+        }
+        try app.send("selectMode", ["mode": "xhigh"])
+        try capture("xhigh")
+        try app.send("selectModel", ["model": "GPT-6.3 Astra"])
+        try capture("astra")
+        try app.send("selectMode", ["mode": "astraThinking"])
+        try capture("astraThinking")
+        try app.send("selectModel", ["model": "GPT Transcribe"])
+        try capture("file")
+        let live = try app.send("selectModel", ["model": "GPT Live Transcribe"])
+        XCTAssertEqual(live.raw["mode"] as? String, "xhigh")
+        let astra = try app.send("selectModel", ["model": "GPT-6.3 Astra"])
+        XCTAssertEqual(astra.raw["mode"] as? String, "astraThinking")
+        XCTAssertEqual(astra.number("starts"), 0)
+        try app.send("transcription", ["delay": 0.25])
+        try app.down()
+        try app.remains("recording locally", for: 0.3) { $0.bool("meterRunning") && $0.number("transcriptionBegins") == 0 }
+        XCTAssertEqual(try app.send("selectMode", ["mode": "low"]).raw["mode"] as? String, "astraThinking")
+        try app.up()
+        XCTAssertEqual(try app.send("selectMode", ["mode": "file"]).raw["mode"] as? String, "astraThinking")
+        let complete = try app.wait("Astra dictation pasted") { $0.idle && $0.number("pasteCount") == 1 }
+        XCTAssertEqual(complete.number("transcriptionRetries"), 1)
+        XCTAssertGreaterThan(complete.number("transcriptionBytes"), 4800)
+        XCTAssertEqual(complete.number("transcriptionFinishes"), 0)
+    }
+
     func testNotesPersistAcrossClosingAndReopeningSettings() throws {
         _ = try launchAndOpen()
         let notes = "Write HubSpot. Use British spelling.\nKeep API and CSS uppercase."
