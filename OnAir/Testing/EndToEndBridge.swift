@@ -143,6 +143,13 @@ final class EndToEndBridge {
         switch command["action"] as? String {
         case "openCalibration": calibrationWindow?.present()
         case "closeCalibration": calibrationWindow?.close()
+        case "startModelComparison": controller.calibration.start(modes: controller.modelComparison)
+        case "selectMode":
+            guard let mode = DictationMode(rawValue: command["mode"] as? String ?? "") else { throw BridgeError.invalidCommand }
+            controller.selectMode(mode)
+        case "selectModel":
+            guard let model = DictationModel(rawValue: command["model"] as? String ?? "") else { throw BridgeError.invalidCommand }
+            controller.selectMode(controller.preferredMode(for: model))
         case "startCalibration": controller.calibration.start()
         case "failCalibrationFile": comparison[.file]?.fail = true
         case "retakeCalibration": controller.calibration.discard()
@@ -393,7 +400,8 @@ final class EndToEndBridge {
             "calibrationMissing": controller.calibration.scores[.file]?.missing ?? 0,
             "calibrationReportSafe": !CalibrationScript.sentences.contains(where: report.contains) && !report.contains(comparison[.low]!.text),
             "calibrationRated": controller.calibration.canScore,
-            "calibrationBytes": DictationMode.allCases.map { comparison[$0]!.audioBytes },
+            "calibrationModes": controller.calibration.modes.map(\.rawValue),
+            "calibrationBytes": controller.calibration.modes.map { comparison[$0]!.audioBytes },
             "calibrationFinishes": comparison.values.reduce(0) { $0 + $1.finishes },
             "calibrationFiles": comparison.values.reduce(0) { $0 + $1.retries },
             "mode": controller.mode.rawValue,

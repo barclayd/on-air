@@ -15,7 +15,7 @@ struct OnAirApp: App {
                 .accessibilityLabel("On Air — \(delegate.controller.statusText)")
         }
         Settings {
-            SettingsView(model: delegate.settings, updates: delegate.updates)
+            SettingsView(model: delegate.settings, updates: delegate.updates, controller: delegate.controller)
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)

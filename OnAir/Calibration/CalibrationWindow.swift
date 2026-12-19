@@ -56,17 +56,18 @@ private struct CalibrationView: View {
     private var model: CalibrationModel { controller.calibration }
     private let coral = Color(red: 1, green: 0.36, blue: 0.29)
     @State private var copied = false
+    @State private var compareModels = false
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 16) {
                     switch model.stage {
                     case .intro: intro
                     case .summary: summary
                     default: sample
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(30)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
             Divider()
             HStack(spacing: 12) { actions }
@@ -82,12 +83,18 @@ private struct CalibrationView: View {
             Label("Find the best fit for your voice", systemImage: "waveform")
                 .font(.system(size: 24, weight: .semibold)).foregroundStyle(.primary)
                 .labelStyle(TitleIconStyle(tint: coral))
-            detail("keyboard", "Read \(model.count) sentences at your usual pace",
-                   "Hold fn for each sentence. You can finish early after the first comparison.")
-            detail("waveform.badge.plus", "Compare four transcriptions of each recording",
-                   "OpenAI receives your audio and Dictation notes for three live delays and one request after release. All four use your API credit, including retakes.")
-            detail("checkmark.bubble", "Check whether each version keeps your meaning",
-                   "On Air measures word errors and time to final text. Your Mac keeps audio and results in memory only. Closing clears the session. Nothing is pasted.")
+            Picker("Compare", selection: $compareModels) {
+                Text("Live delays + GPT Transcribe").tag(false)
+                Text("All three models").tag(true)
+            }.pickerStyle(.segmented)
+            detail("keyboard", "Read up to \(model.count) sentences at your usual pace",
+                   "Hold fn for each sentence. You can finish after the first comparison.")
+            detail("waveform.badge.plus", compareModels
+                   ? controller.modelComparison.map(\.label).joined(separator: "  /  ")
+                   : "Live at low, medium and high delay, plus GPT Transcribe",
+                   "OpenAI receives your audio and Dictation notes in \(compareModels ? 3 : 4) paid requests per take, including retakes.")
+            detail("checkmark.bubble", "Check whether each transcript keeps your meaning",
+                   "Compare word errors and wait times. Nothing is pasted. Audio and results stay in memory on this Mac until you close this window.")
             Divider()
             preference
         }
@@ -104,18 +111,8 @@ private struct CalibrationView: View {
     }
 
     private var preference: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Everyday dictation on this Mac").font(.headline)
-            // Binding a main-actor enum setter directly crashes Swift 6.3.3 during Intel IR generation.
-            Picker("Everyday dictation", selection: Binding(
-                get: { controller.mode.rawValue },
-                set: { if let mode = DictationMode(rawValue: $0) { controller.selectMode(mode) } }
-            )) {
-                ForEach(DictationMode.allCases) { mode in Text(mode.label).tag(mode.rawValue) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(controller.isVisible)
-            Text("Live · Low is the default. Higher delays give the model more context. After release waits for the whole recording. Changes apply to your next dictation.")
-                .font(.callout).foregroundStyle(.secondary)
-        }
+        DictationModelControls(controller: controller)
+            .help("Changes apply to your next everyday dictation.")
     }
 
     private var sample: some View {
@@ -133,7 +130,7 @@ private struct CalibrationView: View {
             case .review:
                 review
             case .comparing:
-                HStack { ProgressView().controlSize(.small); Text("Comparing the four results…") }
+                HStack { ProgressView().controlSize(.small); Text("Comparing results…") }
             case .recording:
                 Label("Recording · Release fn when you finish", systemImage: "record.circle.fill")
                     .foregroundStyle(coral).font(.headline)
@@ -141,7 +138,7 @@ private struct CalibrationView: View {
             default:
                 if let notice = model.notice { Text(notice).foregroundStyle(.orange) }
                 Label("Hold fn and read aloud, then release.", systemImage: "globe").font(.headline)
-                Text("Keep this window active. Each take sends the same audio to OpenAI four times. Recording stops after 30 seconds.")
+                Text("Keep this window active. Each take sends the same audio to OpenAI \(model.modes.count) times. Recording stops after 30 seconds.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -150,7 +147,7 @@ private struct CalibrationView: View {
     private var review: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Did each transcript keep your meaning?").font(.headline)
-            ForEach(DictationMode.allCases) { mode in
+            ForEach(model.modes) { mode in
                 if let result = model.results[mode] {
                     Divider()
                     HStack(alignment: .center, spacing: 14) {
@@ -203,7 +200,7 @@ private struct CalibrationView: View {
                         Text("Mode"); Text("Meaning"); Text("Exact"); Text("Word error"); Text("Median"); Text("Missing")
                     }.font(.callout).foregroundStyle(.secondary)
                 }
-                ForEach(DictationMode.allCases) { mode in
+                ForEach(model.modes) { mode in
                     if let score = model.scores[mode] {
                         GridRow {
                             Text(mode.label)
@@ -228,7 +225,9 @@ private struct CalibrationView: View {
         case .intro:
             Button("Cancel", action: close)
             Spacer()
-            Button("Start calibration", action: model.start).buttonStyle(.borderedProminent)
+            Button("Start calibration") {
+                model.start(modes: compareModels ? controller.modelComparison : DictationMode.originalComparison)
+            }.buttonStyle(.borderedProminent).disabled(controller.isVisible)
         case .ready:
             if model.completed == 0 { Button("Cancel", action: model.reset) }
             Spacer()
