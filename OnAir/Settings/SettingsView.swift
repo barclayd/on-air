@@ -25,11 +25,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 19) {
-                    DictationModelControls(controller: controller)
-
-                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
-
-                    DictationNotesSettingsSection(model: model, height: controller.mode.model == .file ? 140 : 88)
+                    DictationNotesSettingsSection(model: model)
 
                     Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
 
@@ -38,6 +34,10 @@ struct SettingsView: View {
                     Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
 
                     APIKeySettingsSection(model: model)
+
+                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
+
+                    DictationModelControls(controller: controller)
                 }
                 .padding(.horizontal, 32).padding(.vertical, 18)
             }
@@ -262,7 +262,6 @@ private struct RecordingGlowSettingsSection: View {
 struct DictationNotesSettingsSection: View {
     @Bindable var model: SettingsModel
     var compact = false
-    var height: CGFloat = 92
     var onFocusChange: (Bool) -> Void = { _ in }
     @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -302,7 +301,7 @@ struct DictationNotesSettingsSection: View {
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .frame(height: height)
+            .frame(height: compact ? 92 : 88)
             .background(fieldBackground(focused: focus == .notes, error: model.notesError != nil))
             if let error = model.notesError { errorText(error) }
         }
