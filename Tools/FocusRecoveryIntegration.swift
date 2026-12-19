@@ -127,6 +127,22 @@ struct FocusRecoveryIntegration {
         try await wait { state(editor)["first"] as? String == "Prefix: normal insertion." }
         print("PASS: production paste reaches native NSTextView at the captured selection")
 
+        for (behavior, expectedPosts, delivered) in [("dropFirst", 2, true), ("slow", 1, true), ("ignore", 2, false)] {
+            let target = try await focusEditor(text: "Before 🪴 after", selection: [9, 0])
+            try await command(editor, ["action": "pasteBehavior", "behavior": behavior])
+            if behavior == "dropFirst" { try await stealFocus() }
+            let result = await inserter.insert("test", into: target)
+            target.stopMonitoring()
+            try await Task.sleep(for: .milliseconds(120))
+            try require(result == delivered, "Incorrect delivery status for \(behavior)")
+            try require(state(editor)["posts"] as? Int == expectedPosts, "Wrong paste count for \(behavior)")
+            try require(state(editor)["first"] as? String == (delivered ? "Before 🪴test after" : "Before 🪴 after"),
+                        "Unexpected field change for \(behavior)")
+            try require(state(distraction)["first"] as? String == "", "Retry escaped the original editor")
+            try require(ClipboardSnapshot.capture(.general)?.items == clipboard.items, "Clipboard changed after \(behavior)")
+            print("PASS: native \(behavior) paste, \(expectedPosts) command(s), original field and clipboard protected")
+        }
+
         let updating = try await focusEditor(text: "Prompt: ")
         try await command(editor, ["action": "startOutput"])
         try await wait { (state(editor)["outputTicks"] as? Int ?? 0) >= 4 }
@@ -224,7 +240,7 @@ struct FocusRecoveryIntegration {
         print("PASS: a closed native window cannot receive a late transcript")
         try require(ClipboardSnapshot.capture(.general)?.items == clipboard.items, "Clipboard contents/formats were not preserved")
         print("PASS: general clipboard contents and formats preserved across the integration run")
-        try Data("12 native integration checks passed\n".utf8).write(to: root.appendingPathComponent("result.txt"))
+        try Data("15 native integration checks passed\n".utf8).write(to: root.appendingPathComponent("result.txt"))
     }
 
     @MainActor private static func command(_ directory: URL, _ values: [String: Any]) async throws {
@@ -254,10 +270,29 @@ struct FocusRecoveryIntegration {
 }
 
 @MainActor
+private final class PasteFixture: NSTextView {
+    var behavior = "normal"
+    var posts = 0
+
+    override func paste(_ sender: Any?) {
+        posts += 1
+        if behavior == "ignore" || (behavior == "dropFirst" && posts == 1) { return }
+        if behavior == "slow" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(480))
+                super.paste(nil)
+            }
+            return
+        }
+        super.paste(sender)
+    }
+}
+
+@MainActor
 private final class FocusFixture: NSObject, NSApplicationDelegate {
     let directory: URL
     private var window: NSWindow!
-    private let first = NSTextView(frame: NSRect(x: 20, y: 145, width: 420, height: 65))
+    private let first = PasteFixture(frame: NSRect(x: 20, y: 145, width: 420, height: 65))
     private let second = NSTextView(frame: NSRect(x: 20, y: 45, width: 420, height: 65))
     private var timer: Timer?
     private var commandID = ""
@@ -298,7 +333,11 @@ private final class FocusFixture: NSObject, NSApplicationDelegate {
            let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             try? FileManager.default.removeItem(at: request)
             switch value["action"] as? String {
+            case "pasteBehavior":
+                first.behavior = value["behavior"] as? String ?? "normal"
             case "focus":
+                first.behavior = "normal"
+                first.posts = 0
                 outputRunning = false
                 let field = value["field"] as? Int == 1 ? second : first
                 if let text = value["text"] as? String { first.string = text; second.string = "" }
@@ -332,7 +371,7 @@ private final class FocusFixture: NSObject, NSApplicationDelegate {
             let point = window.convertPoint(toScreen: view.convert(NSPoint(x: 10, y: 10), to: nil))
             return [Double(point.x), Double(CGDisplayBounds(CGMainDisplayID()).height - point.y)]
         }
-        let state: [String: Any] = ["ready": true, "id": commandID, "first": first.string,
+        let state: [String: Any] = ["ready": true, "id": commandID, "first": first.string, "posts": first.posts,
                                     "second": second.string, "visible": window.isVisible, "outputTicks": outputTicks,
                                     "firstClick": clickPoint(first), "secondClick": clickPoint(second),
                                     "responder": window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"]

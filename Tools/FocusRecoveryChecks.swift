@@ -23,7 +23,7 @@ enum FocusRecoveryChecks {
         try expect(caret.rejection(currentRange: { CFRange(location: 400, length: 0) }, selectedText: {
             selectedTextReads += 1; return digest("background output")
         }) == nil, "Background output or a document update may advance the caret in the original field")
-        try expect(selectedTextReads == 0, "Caret-only dictation never reads or fingerprints mutable text")
+        try expect(selectedTextReads == 0, "Caret-only focus recovery never reads selected text during recording")
         try expect(caret.rejection(currentRange: { CFRange(location: 10, length: 5) }, selectedText: { digest("other") }) == "selection_changed",
                    "A new selection cannot turn a caret insertion into replacement")
         try expect(caret.rejection(currentRange: { nil }, selectedText: { nil }) == "selection_unreadable",
@@ -37,6 +37,65 @@ enum FocusRecoveryChecks {
                    "A moved replacement selection remains disqualifying")
         try expect(replacement.rejection(currentRange: { CFRange(location: 10, length: 5) }, selectedText: { nil }) == "selected_text_unreadable",
                    "Replacement requires readable selected words")
+
+        func snapshot(_ text: String, caret: Int? = nil) -> PasteSnapshot? {
+            let length = text.utf16.count
+            return PasteSnapshot(value: text, length: length, range: CFRange(location: caret ?? length, length: 0))
+        }
+        try expect(snapshot("🪴", caret: 2) != nil, "Caret offsets use UTF-16")
+        try expect(snapshot("a", caret: 2) == nil, "Reject out-of-bounds offsets")
+        try expect(snapshot(String(repeating: "a", count: PasteSnapshot.limit + 1)) == nil, "Limit field measurement")
+        try expect(PasteSnapshot(value: "a", length: 2, range: CFRange(location: 1, length: 0)) == nil,
+                   "Never replay when accessibility returns only part of the field")
+        try expect(PasteSnapshot(value: "a", length: 1, range: CFRange(location: 0, length: 1)) == nil,
+                   "Never replay a replacement selection")
+
+        func paste(_ name: String, posts expected: Int, delivered: Bool, measurable: Bool = true,
+                   change: (FocusAccessFixture, Int) -> Void) async throws {
+            let (access, destination) = fixture()
+            defer { destination.invalidate() }
+            if measurable { access.snapshot = snapshot("word") }
+            guard await destination.prepare() else { throw Failure(message: "Prepare paste fixture") }
+            var posts = 0, waits = 0
+            let result = await destination.deliverPaste(post: {
+                posts += 1
+                return true
+            }, settle: {
+                waits += 1
+                change(access, waits)
+            })
+            try expect(posts == expected && result == delivered, name)
+        }
+        try await paste("Successful paste posts once", posts: 1, delivered: true) { target, _ in
+            target.snapshot = snapshot("word plus dictation")
+        }
+        try await paste("Slow first paste never gets a duplicate", posts: 1, delivered: true) { target, wait in
+            if wait == 2 { target.snapshot = snapshot("word plus dictation") }
+        }
+        try await paste("An ignored paste gets one retry", posts: 2, delivered: true) { target, wait in
+            if wait == 3 { target.snapshot = snapshot("word plus dictation") }
+        }
+        try await paste("Two ignored commands leave Copy available", posts: 2, delivered: false) { _, _ in }
+        try await paste("A same-length edit prevents replay", posts: 1, delivered: true) { target, _ in
+            target.snapshot = snapshot("else")
+        }
+        try await paste("A moved caret prevents replay", posts: 1, delivered: false) { target, _ in
+            target.snapshot = snapshot("word", caret: 2)
+        }
+        try await paste("Never replay with missing before data", posts: 1, delivered: true, measurable: false) { _, _ in }
+        try await paste("Never replay with missing after data", posts: 1, delivered: false) { target, _ in
+            target.snapshot = nil
+        }
+        try await paste("Do not paste twice after new input", posts: 1, delivered: false) { target, wait in
+            if wait == 2 { target.interaction?() }
+        }
+        try await paste("A round trip through another field disallows replay", posts: 1, delivered: false) { target, _ in
+            target.move(.interrupted)
+            target.move(.ready)
+        }
+        try await paste("Closing a field disallows replay", posts: 1, delivered: false) { target, _ in
+            target.move(.unavailable)
+        }
 
         let (busy, temporarilyUnreadable) = fixture(.unverified)
         Task { @MainActor in
@@ -214,6 +273,8 @@ enum FocusRecoveryChecks {
 private final class FocusAccessFixture: DestinationAccess {
     let processIdentifier: Int32 = 321
     var current: DestinationCondition = .ready
+    var snapshot: PasteSnapshot?
+    func pasteSnapshot() -> PasteSnapshot? { snapshot }
     var restorable = true
     var requests = 0
     var focusAttempts = 0
