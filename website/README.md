@@ -1,6 +1,6 @@
 # On Air website
 
-Landing page for On Air, built with Remix 3, TypeScript, Biome and Bun. It's separate from the macOS app.
+Website and guides for On Air, built with Remix 3, TypeScript, Biome and Bun. It's separate from the macOS app.
 
 Download for Mac links directly to [the latest stable DMG on GitHub](https://github.com/barclayd/on-air/releases/latest/download/On-Air.dmg). The release pipeline attaches that fixed filename to every release, so new stable versions need no website redeploy. The link starts working after the first stable release is published; prereleases remain on their own GitHub release pages. Website-only changes skip the Mac app's build workflow.
 
@@ -16,11 +16,15 @@ bun run lint       # bun run format to fix
 bun run build      # prerender into dist/
 bun run preview    # build, then serve dist/ with wrangler dev on http://localhost:8787
 bun run deploy     # build, then wrangler deploy
+bun run analytics  # Cloudflare event report, last 7 days
+bun run analytics 30
 ```
 
 ## Deploy
 
-The site deploys to Cloudflare as a Worker that serves static assets only (`wrangler.jsonc`). `scripts/build.ts` renders `/` through the router and writes the HTML, every fingerprinted browser module, and `public/` into `dist/`. No server code runs on Cloudflare, so the page can't depend on the request.
+The `on-air` Worker serves prerendered HTML and assets directly. The event handler runs only for unmatched requests. The site builds independently of the Mac binary. Check the Cloudflare build on the pull request and verify the live site after merging to main.
+
+`app/catalog.ts` lists the guides. Add each article to `app/actions/articles.tsx` under the same slug. `app/guides.ts` supplies the canonical paths for routing, prerendering and the XML sitemap. Use extensionless links without a trailing slash. `scripts/build.ts` writes HTML, fingerprinted modules, `robots.txt`, `sitemap.xml` and `public/` to `dist/`. The zone redirect for HTTP and www points to `https://useonair.app` and retains the path and query. Keep this outside asset redirects, which do not support host rules.
 
 `public/_headers` sets long-lived caching on `/assets/*`. It also serves `.ts`/`.tsx` modules as JavaScript, because Cloudflare would otherwise send them as `video/mp2t`.
 
@@ -34,3 +38,15 @@ The site deploys to Cloudflare as a Worker that serves static assets only (`wran
   - `notes-screen.tsx` is the mock Notes screen both of them use.
   - `light.ts` is the canvas renderer for the red glow and blue processing line.
 - `server.ts` serves `app/router.ts` with `Bun.serve`.
+
+## Reading website analytics
+
+The Cloudflare Web Analytics dashboard reports visits and performance. Automatic injection takes priority. When the eligible production document has no injected beacon, the site uses the public Web Analytics snippet. If you change the zone's collection policy, update the fallback in `app/actions/public/analytics.ts` in the same rollout. Check a clean browser for a single beacon script and a successful RUM request.
+
+Custom events use Workers Analytics Engine. Run `bun run analytics` or `bun run analytics 30` here with the Cloudflare CLI (`cf`) signed in to the website account with Account Analytics Read. The report accepts 1 to 90 days. Cloudflare retains the data for three months. Export periodic reports if you need longer history.
+
+- `page_view` counts a visible document. `demo_completed` counts a completed simulation on the homepage. `download_click` counts a click in the header, footer or an article. The GitHub link works independently of the request.
+- `on_air_funnel` stores only the event, canonical path, placement, referral category, broad device class and a count of one. The event is also the sampling index. Each report weights counts by the sample interval. The source describes the current document. Following an internal link is counted as internal. Missing referrers are unknown.
+- Repeats, blockers, privacy signals, bots and failed requests affect counts. Clicks per 100 recorded views can exceed 100. GitHub release downloads can include updates and tests. Neither system measures active installations or unique people.
+- The handler accepts same-origin, bodyless POSTs at `/events` on the production site. It checks fixed values and limits bursts per event at each Cloudflare location. No cookies, full URLs, client IDs or raw device headers enter the dataset. No data comes from the Mac app.
+- To exclude a testing browser, visit `https://useonair.app/privacy?analytics=off`. Clear site storage to rejoin. DNT and GPC also suppress the custom events. Local development and previews are excluded. To stop new custom writes, set `ANALYTICS_ENABLED` to `false` and redeploy.

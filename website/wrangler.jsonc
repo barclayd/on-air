@@ -1,20 +1,33 @@
-// Static-assets-only Worker: `bun run build` prerenders the site into dist/,
-// and Cloudflare serves it without running any Worker code.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "on-air",
+  "main": "worker.ts",
   "compatibility_date": "2026-10-01",
-  // Wrangler runs this before deploy, so Workers Builds needs no build command of its own.
   "build": {
     "command": "bun run build"
   },
+  // Matching HTML and static assets bypass the event handler.
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    "html_handling": "drop-trailing-slash"
   },
-  // Mirrors the dashboard's preview variable; Wrangler fails preview builds when they differ.
+  "vars": { "ANALYTICS_ENABLED": "true" },
+  "analytics_engine_datasets": [{ "binding": "FUNNEL", "dataset": "on_air_funnel" }],
+  "ratelimits": [
+    { "name": "EVENT_LIMIT", "namespace_id": "24685001", "simple": { "limit": 120, "period": 10 } }
+  ],
   "previews": {
     "vars": {
-      "BUN_VERSION": "1.4.0"
-    }
+      "BUN_VERSION": "1.4.0",
+      "ANALYTICS_ENABLED": "false"
+    },
+    "analytics_engine_datasets": [{ "binding": "FUNNEL", "dataset": "on_air_funnel_preview" }],
+    "ratelimits": [
+      {
+        "name": "EVENT_LIMIT",
+        "namespace_id": "24685002",
+        "simple": { "limit": 120, "period": 10 }
+      }
+    ]
   }
 }

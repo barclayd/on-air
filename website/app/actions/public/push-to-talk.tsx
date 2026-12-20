@@ -59,6 +59,7 @@ export const PushToTalk = clientEntry(import.meta.url, function PushToTalk(handl
       await wait(28)
     }
     committed = pasting
+    document.dispatchEvent(new Event('on-air:demo-completed'))
     setPhase('idle')
   }
 

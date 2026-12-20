@@ -16,3 +16,5 @@ export const assets = createAssetServer({
 })
 
 export const scriptEntry = await assets.getScriptEntry('app/actions/public/entry.ts')
+
+export const analyticsEntry = await assets.getScriptEntry('app/actions/public/analytics.ts')
