@@ -39,22 +39,8 @@ function enabled() {
   }
 }
 
-// This is the public Web Analytics snippet ID. A deferred module runs after the
-// HTML parser, so automatic injection always takes precedence when present.
-function ensureBeacon() {
-  if (
-    document.querySelector(
-      'script[data-cf-beacon],script[src*="static.cloudflareinsights.com/beacon"]',
-    )
-  )
-    return
-  const script = document.createElement('script')
-  script.type = 'module'
-  script.src = 'https://static.cloudflareinsights.com/beacon.min.js'
-  script.dataset.cfBeacon = '{"token": "f0ea536936b04184b7a3a2e09d1186a8"}'
-  document.head.append(script)
-}
-
+// Leave the separate Web Analytics beacon to Cloudflare. Its absence can be
+// intentional when the zone excludes a region from performance measurement.
 function start() {
   const source = referral()
   function count(event: string, placement = 'none') {
@@ -72,7 +58,6 @@ function start() {
     }).catch(() => {})
   }
   count('page_view')
-  ensureBeacon()
   document.addEventListener('on-air:demo-completed', () => count('demo_completed'))
   document.addEventListener('click', (event) => {
     if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return
