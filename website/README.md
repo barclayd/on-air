@@ -41,7 +41,9 @@ The `on-air` Worker serves prerendered HTML and assets directly. The event handl
 
 ## Reading website analytics
 
-The Cloudflare Web Analytics dashboard reports visits and performance. Automatic injection takes priority. When the eligible production document has no injected beacon, the site uses the public Web Analytics snippet. If you change the zone's collection policy, update the fallback in `app/actions/public/analytics.ts` in the same rollout. Check a clean browser for a single beacon script and a successful RUM request.
+Cloudflare manages its own Web Analytics beacon for visits and performance. The zone uses the regional exclusion setting, so eligible traffic depends on location. The EEA, UK and Switzerland are excluded from Web Analytics. Do not inject a second script when it is absent. See [Cloudflare’s installation options](https://developers.cloudflare.com/web-analytics/get-started/).
+
+The separate aggregate event report below works independently, including in those regions. Its totals cover a different population and must use its own page views as the denominator.
 
 Custom events use Workers Analytics Engine. Run `bun run analytics` or `bun run analytics 30` here with the Cloudflare CLI (`cf`) signed in to the website account with Account Analytics Read. The report accepts 1 to 90 days. Cloudflare retains the data for three months. Export periodic reports if you need longer history.
 

@@ -32,6 +32,8 @@ describe('public pages', () => {
       const html = await response.text()
       assert.ok(html.includes(`rel="canonical" href="${url}"`))
       assert.ok(html.includes(`property="og:url" content="${url}"`))
+      assert.ok(!html.includes('data-cf-beacon'))
+      assert.ok(!html.includes('static.cloudflareinsights.com'))
       assert.equal(html.match(/<h1[ >]/g)?.length, 1)
       assert.ok(html.includes(`href="${downloadUrl}"`))
       const title = html.match(/<title>(.+?)<\/title>/)?.[1]
