@@ -2,14 +2,13 @@ import type { Handle, RemixNode } from 'remix/component'
 import { css } from 'remix/component'
 import { ImportMap } from 'remix/component/server'
 
-import { scriptEntry } from '../assets.ts'
-
+import { analyticsEntry, scriptEntry } from '../assets.ts'
 import { downloadUrl, origin } from '../guides.ts'
 import { routes } from '../routes.ts'
 
 const image = `${origin}/og.png`
 const description =
-  'Hold fn to dictate and release to paste on macOS 14+. Compare three models with your own OpenAI API key. Free Mac app, billed separately for API usage.'
+  'Hold fn to dictate and release to paste on macOS 14+. Compare three models with your own OpenAI API key. The Mac app is free. OpenAI bills API usage separately.'
 const home: Page = { path: '/', title: 'On Air · Push-to-talk dictation for Mac', description }
 const author = { '@type': 'Organization', name: 'On Air', url: `${origin}/` }
 
@@ -80,6 +79,7 @@ export function Document(handle: Handle<{ children?: RemixNode; page?: Page }>) 
               <link key={preloadHref} rel="modulepreload" href={preloadHref} />
             ))}
           {isHome && <script type="module" src={href}></script>}
+          <script type="module" src={analyticsEntry.href}></script>
         </head>
         <body mix={bodyStyle}>
           <nav mix={navStyle}>

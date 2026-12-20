@@ -1,6 +1,7 @@
 import * as assert from 'remix/assert'
 import { describe, it } from 'remix/test'
 
+import { downloadUrl, guidePath, guides, origin, pages } from '../guides.ts'
 import { router } from '../router.ts'
 import { routes } from '../routes.ts'
 
@@ -15,8 +16,6 @@ describe('root controller', () => {
     assert.match(body, /On Air/)
   })
 })
-
-import { downloadUrl, guidePath, guides, origin, pages } from '../guides.ts'
 
 describe('public pages', () => {
   it('publishes every canonical URL with its own title and metadata', async () => {

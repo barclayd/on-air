@@ -212,7 +212,11 @@ export function PrivacyPage() {
           <p>
             Our event counts use no cookies, personal identifiers, full referring URLs or dictation
             content. They cannot tell us who installed or uses the app. We skip these events when
-            your browser sends Global Privacy Control or Do Not Track.
+            your browser sends Global Privacy Control or Do Not Track. You can also{' '}
+            <a href="/privacy?analytics=off" rel="nofollow">
+              exclude this browser from event counts
+            </a>
+            . This saves a single preference on this device. Clear this site’s storage to undo it.
           </p>
         </div>
       </main>
