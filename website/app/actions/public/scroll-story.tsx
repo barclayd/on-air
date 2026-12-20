@@ -187,7 +187,7 @@ export const ScrollStory = clientEntry(import.meta.url, function ScrollStory(han
               letterSpacing: '-0.01em',
             })}
           >
-            Push-to-talk dictation for Mac. Free.
+            Push-to-talk dictation for Mac.
           </p>
         </div>
 

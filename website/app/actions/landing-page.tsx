@@ -1,13 +1,20 @@
 import { css } from 'remix/component'
 
-import { DOWNLOAD_URL, Document } from './document.tsx'
+import { downloadUrl, guidePath, guides } from '../guides.ts'
+import { Document, linkStyle, pillStyle } from './document.tsx'
 import { PushToTalk } from './public/push-to-talk.tsx'
 import { ScrollStory } from './public/scroll-story.tsx'
 import { bezel, headline, lede } from './public/styles.ts'
 
 const FEATURES = [
-  { title: 'Free.', body: 'No subscription and no trial.' },
-  { title: 'Every app.', body: 'Works in any text field on your Mac.' },
+  {
+    title: 'Your key.',
+    body: 'On Air is free to download. OpenAI bills API usage to your account.',
+  },
+  {
+    title: 'Your voice.',
+    body: 'Compare three models on the same recording and pick the one that suits you.',
+  },
   {
     title: 'Just light.',
     body: 'No windows, menus or timers. A soft glow tells you it’s listening.',
@@ -17,26 +24,14 @@ const FEATURES = [
 export function LandingPage() {
   return () => (
     <Document>
-      <nav mix={navStyle}>
-        <a href="/" mix={[linkStyle, css({ display: 'flex', alignItems: 'center', gap: '9px' })]}>
-          <span mix={dotStyle} />
-          On Air
-        </a>
-        <a
-          href={DOWNLOAD_URL}
-          mix={[linkStyle, pillStyle, css({ padding: '6px 14px', fontSize: '13px' })]}
-        >
-          Download
-        </a>
-      </nav>
-
       <main>
         <ScrollStory />
 
         <section mix={css({ padding: '140px 24px 120px', textAlign: 'center' })}>
           <h2 mix={headline}>Try it.</h2>
           <p mix={[lede, css({ marginTop: '14px' })]}>
-            Press and hold on the screen below, or hold space while your pointer is over it.
+            Hold the screen below or hover and hold space. This demo uses sample text and leaves
+            your microphone off.
           </p>
           <div mix={laptopStyle}>
             <div mix={[bezel, lidStyle]}>
@@ -91,7 +86,8 @@ export function LandingPage() {
           </h2>
           <p mix={[lede, css({ marginTop: '16px' })]}>Hold fn. Speak. Let go.</p>
           <a
-            href={DOWNLOAD_URL}
+            href={downloadUrl}
+            data-download="footer"
             mix={[
               linkStyle,
               pillStyle,
@@ -105,55 +101,22 @@ export function LandingPage() {
           >
             Download for Mac
           </a>
+          <p mix={css({ fontSize: '14px', lineHeight: 1.6, color: 'var(--muted)' })}>
+            macOS 14+ · Free download ·{' '}
+            <a
+              href={guidePath(guides[0])}
+              mix={css({ color: 'inherit', textUnderlineOffset: '3px' })}
+            >
+              OpenAI API key required
+            </a>
+            <br />
+            OpenAI bills usage separately.
+          </p>
         </section>
       </main>
-
-      <footer mix={footerStyle}>On Air · Free for Mac</footer>
     </Document>
   )
 }
-
-const navStyle = css({
-  position: 'fixed',
-  inset: '0 0 auto',
-  zIndex: 10,
-  height: '52px',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '0 24px',
-  background: 'rgba(11, 10, 10, 0.7)',
-  backdropFilter: 'saturate(180%) blur(20px)',
-  WebkitBackdropFilter: 'saturate(180%) blur(20px)',
-  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
-  fontSize: '15px',
-  fontWeight: 600,
-})
-
-const linkStyle = css({ color: 'inherit', textDecoration: 'none' })
-
-const dotStyle = css({
-  width: '10px',
-  height: '10px',
-  borderRadius: '50%',
-  background: 'var(--red)',
-  boxShadow: '0 0 10px rgba(255, 74, 58, 0.8)',
-  animation: 'dot-pulse 2.8s ease-in-out infinite',
-  '@keyframes dot-pulse': {
-    '0%, 100%': { boxShadow: '0 0 8px 0 rgba(255, 74, 58, 0.6)' },
-    '50%': { boxShadow: '0 0 14px 2px rgba(255, 74, 58, 0.9)' },
-  },
-  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-})
-
-const pillStyle = css({
-  borderRadius: '999px',
-  background: 'var(--fg)',
-  color: 'var(--bg)',
-  fontWeight: 600,
-  transition: 'opacity 0.2s',
-  '&:hover': { opacity: 0.85 },
-})
 
 const laptopStyle = css({
   width: 'min(1040px, 84vw)',
@@ -239,12 +202,4 @@ const downloadStyle = css({
     zIndex: -1,
   },
   isolation: 'isolate',
-})
-
-const footerStyle = css({
-  padding: '28px 24px',
-  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-  textAlign: 'center',
-  fontSize: '13px',
-  color: '#6f6b67',
 })

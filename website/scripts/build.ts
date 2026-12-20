@@ -2,7 +2,9 @@
 // Run with NODE_ENV=production so the asset server minifies and fingerprints.
 import { cp, rm } from 'node:fs/promises'
 
+import { pages } from '../app/guides.ts'
 import { router } from '../app/router.ts'
+import { routes } from '../app/routes.ts'
 
 const outDir = 'dist'
 // ponytail: finds browser modules by scanning for fingerprinted /assets/ URLs (name.@hash.ext).
@@ -20,7 +22,7 @@ const canonical = (url: string) =>
 await rm(outDir, { recursive: true, force: true })
 await cp('public', outDir, { recursive: true })
 
-const queue = ['/']
+const queue = [...pages, routes.robots.href(), routes.sitemap.href()]
 const seen = new Set(queue)
 
 for (const pathname of queue) {
@@ -28,7 +30,12 @@ for (const pathname of queue) {
   if (!response.ok) throw new Error(`GET ${pathname} returned ${response.status}`)
 
   const body = await response.text()
-  const file = pathname === '/' ? '/index.html' : decodeURIComponent(pathname)
+  const file =
+    pathname === '/'
+      ? '/index.html'
+      : pages.includes(pathname)
+        ? `${pathname}.html`
+        : decodeURIComponent(pathname)
   await Bun.write(`${outDir}${file}`, body.replace(fingerprinted, canonical))
 
   for (const url of body.match(fingerprinted) ?? []) {
