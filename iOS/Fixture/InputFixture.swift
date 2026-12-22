@@ -6,7 +6,19 @@ import OnAirSession
 /// Separate simulator-only fixture; never embedded in the distributable app.
 @main
 struct InputFixture: App {
-    var body: some Scene { WindowGroup { FixtureScreen() } }
+    var body: some Scene {
+        WindowGroup {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--host-keyboard") {
+                KeyboardHost()
+            } else {
+                FixtureScreen()
+            }
+            #else
+            FixtureScreen()
+            #endif
+        }
+    }
 }
 
 private struct SyntheticAudioTap: @unchecked Sendable {
@@ -106,6 +118,9 @@ struct FixtureScreen: View {
                 keyboard.state.phase = value; keyboard.state.startedAt = startedAt
             }
             .task {
+                if ProcessInfo.processInfo.arguments.contains("--check-engine-loss") {
+                    await checkEngineLoss()
+                }
                 if ProcessInfo.processInfo.arguments.contains("--check-keyboard-session") ||
                    ProcessInfo.processInfo.arguments.contains("--preview-keyboard-session") {
                     await checkKeyboardSession(preview: ProcessInfo.processInfo.arguments.contains("--preview-keyboard-session"))
@@ -204,6 +219,35 @@ struct FixtureScreen: View {
 }
 
 extension FixtureScreen {
+    @MainActor private func checkEngineLoss() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let store = try SessionStore(directory: directory)
+            let capture = FixtureCapture(), client = FixtureTranscriber()
+            let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
+                validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+            defer { session.turnOff() }
+            await session.activateReady()
+            try await session.waitForPhase(.ready)
+            capture.stop()
+            try await session.waitForPhase(.failed)
+            guard !session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
+            await session.activateReady()
+            try await session.waitForPhase(.ready)
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            try await Task.sleep(for: .milliseconds(200))
+            capture.stop()
+            try await session.waitForPhase(.failed)
+            guard session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
+            session.retry()
+            try await session.waitForPhase(.off)
+            guard capture.starts == 2, store.result() != nil else { throw AudioCapture.CaptureError.unavailable }
+            audioStatus = "Stopped engine recovered and audio retried"
+        } catch { audioStatus = "Engine recovery failed" }
+    }
+
     @MainActor private func checkKeyboardSession(preview: Bool) async {
         do {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -213,19 +257,12 @@ extension FixtureScreen {
             let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
                 validateKey: {}, microphonePermission: { true }, systemIntegration: false)
             defer { session.turnOff() }
-            func waitFor(_ expected: SessionPhase) async throws {
-                for _ in 0..<80 {
-                    if session.state.phase == expected { return }
-                    try await Task.sleep(for: .milliseconds(25))
-                }
-                throw AudioCapture.CaptureError.unavailable
-            }
             func show() {
                 keyboard.fullAccess = true; keyboard.state = session.state
                 phase = session.state.phase; startedAt = session.state.startedAt
             }
             await session.activateReady()
-            try await waitFor(.ready)
+            try await session.waitForPhase(.ready)
             if !preview {
                 audioStatus = "Waiting beyond the old handoff expiry"
                 try await Task.sleep(for: .seconds(31))
@@ -246,17 +283,20 @@ extension FixtureScreen {
                 }
                 defer { lease.cancel() }
                 try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
-                try await waitFor(.recording); show()
+                try await session.waitForPhase(.recording)
+                if preview { show() }
                 if preview { try await Task.sleep(for: .milliseconds(450)) }
                 let staleStart = SessionCommand(action: .start, snapshot: session.state, destinationID: destination)
                 try store.enqueue(SessionCommand(action: .finish, snapshot: session.state))
-                try await waitFor(.finishing); show()
+                try await session.waitForPhase(.finishing)
+                if preview { show() }
                 let bytesAtDone = client.bytes
                 try await Task.sleep(for: .milliseconds(preview ? 500 : 75))
                 guard capture.running, client.bytes == bytesAtDone, capture.mailbox.take().pcm.isEmpty,
                       !staleStart.applies(to: session.state), client.result != nil else { throw AudioCapture.CaptureError.unavailable }
                 client.complete()
-                try await waitFor(.ready); show()
+                try await session.waitForPhase(.ready)
+                if preview { show() }
                 guard store.result()?.destinationID == destination else { throw AudioCapture.CaptureError.unavailable }
                 try store.consume(session.state.turnID!)
                 lease.cancel(); try store.clearKeyboardPresence(destinationID: destination)
@@ -280,19 +320,19 @@ extension FixtureScreen {
                 }
                 defer { lease.cancel() }
                 try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
-                try await waitFor(.recording)
+                try await session.waitForPhase(.recording)
                 try store.enqueue(SessionCommand(action: .finish, snapshot: session.state))
-                try await waitFor(.finishing)
+                try await session.waitForPhase(.finishing)
                 for _ in 0..<40 {
                     if client.result != nil { break }
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                client.fail(); try await waitFor(.failed)
+                client.fail(); try await session.waitForPhase(.failed)
                 guard session.state.canRetry, capture.running else { throw AudioCapture.CaptureError.unavailable }
                 await session.activateReady() // Foreground refresh must not discard retry audio.
                 guard session.state.phase == .failed, session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
                 try store.enqueue(SessionCommand(action: .retry, snapshot: session.state))
-                try await waitFor(.ready)
+                try await session.waitForPhase(.ready)
                 guard capture.starts == 1, store.result() != nil else { throw AudioCapture.CaptureError.unavailable }
                 try store.consume(session.state.turnID!)
                 lease.cancel(); try store.clearKeyboardPresence(destinationID: destination)
@@ -302,9 +342,9 @@ extension FixtureScreen {
             let destination = UUID()
             try store.publishKeyboardPresence(KeyboardPresence(destinationID: destination))
             try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
-            try await waitFor(.recording)
+            try await session.waitForPhase(.recording)
             try store.clearKeyboardPresence(destinationID: destination)
-            try await waitFor(.ready)
+            try await session.waitForPhase(.ready)
             NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
             try await Task.sleep(for: .milliseconds(100))
             guard capture.running, session.state.phase == .ready, capture.starts == 1 else { throw AudioCapture.CaptureError.unavailable }
@@ -315,3 +355,51 @@ extension FixtureScreen {
         } catch { audioStatus = "Keyboard session check failed"; phase = .off }
     }
 }
+
+private extension SessionCoordinator {
+    func waitForPhase(_ expected: SessionPhase) async throws {
+        for _ in 0..<120 {
+            if state.phase == expected { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw AudioCapture.CaptureError.unavailable
+    }
+}
+
+#if targetEnvironment(simulator)
+/// A real text input host for the installed keyboard extension on a dedicated
+/// simulator. Only capture and the remote transcription response are synthetic.
+private struct KeyboardHost: View {
+    @State private var first = ""
+    @State private var second = ""
+    @State private var status = "Starting"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("On Air").font(.largeTitle.bold())
+            Text("Simulator · Synthetic audio and transcript").font(.subheadline).foregroundStyle(.secondary)
+            Label(status, systemImage: "waveform")
+            TextField("First field", text: $first).accessibilityIdentifier("hostFirst")
+            TextField("Second field", text: $second).accessibilityIdentifier("hostSecond")
+            Spacer()
+        }.textFieldStyle(.roundedBorder).padding(24)
+        .task {
+            do {
+                let store = try SessionStore.appGroup()
+                let capture = FixtureCapture(), client = FixtureTranscriber()
+                let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
+                    validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+                defer { session.turnOff() }
+                await session.activateReady()
+                while !Task.isCancelled {
+                    if status != session.state.phase.label { status = session.state.phase.label }
+                    if client.result != nil {
+                        try await Task.sleep(for: .milliseconds(600))
+                        client.complete()
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+            } catch { status = "Shared session unavailable" }
+        }
+    }
+}
+#endif
