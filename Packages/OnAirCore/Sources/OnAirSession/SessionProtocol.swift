@@ -24,6 +24,8 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public var turnID: UUID?
     public var destinationID: UUID?
     public var acknowledgedCommand: UUID?
+    /// A new challenge for each retry. A recording heartbeat cannot approve a resend.
+    public var recoveryID: UUID?
     public var updatedAt: Date
     public var audioAt: Date?
     public var startedAt: Date?
@@ -104,23 +106,51 @@ public struct TranscriptRecord: Codable, Sendable {
     }
 }
 
-/// No field content leaves the keyboard. Any edit, disappearance or new instance
-/// invalidates this local identity, even if a user later returns to the same field.
+/// A process-local comparison only. Neither text nor the short-lived fingerprint
+/// is persisted, shared with the containing app, or included in diagnostics.
+public struct InsertionContext: Equatable, Sendable {
+    private let fingerprint: Int
+
+    public init?(before: String?, selection: String?, after: String?, hasText: Bool) {
+        // Empty composers often alternate between nil and empty strings.
+        // Missing context for a nonempty document cannot prove equality.
+        let parts = [before ?? "", selection ?? "", after ?? ""]
+        guard !hasText || parts.contains(where: { !$0.isEmpty }) else { return nil }
+        var hash = Hasher()
+        hash.combine(parts)
+        fingerprint = hash.finalize()
+    }
+}
+
+/// An actual change invalidates the destination, even if the cursor moves back.
 public struct InsertionGuard: Sendable {
+    // A host edit revokes automatic insertion, not the visible keyboard's
+    // short-lived permission to keep the current recording alive.
+    public private(set) var leaseID: UUID?
     public private(set) var destinationID: UUID?
     private var documentID: UUID?
-    private var revision: UInt64 = 0
-    private var capturedRevision: UInt64 = 0
+    private var context: InsertionContext?
     public init() {}
-    @discardableResult public mutating func capture(documentID: UUID) -> UUID {
-        self.documentID = documentID; capturedRevision = revision
-        let id = UUID(); destinationID = id; return id
+    @discardableResult public mutating func capture(documentID: UUID?, context: InsertionContext? = nil) -> UUID {
+        self.documentID = documentID; self.context = context
+        let id = UUID(); destinationID = documentID == nil ? nil : id; leaseID = id; return id
     }
-    public mutating func invalidate() { revision &+= 1; destinationID = nil }
+    /// UIKit can repeat the original selection when a keyboard is presented.
+    /// A callback alone is neither proof of a move nor permission to insert.
+    public mutating func revalidate(documentID: UUID?, context: InsertionContext?) -> Bool {
+        guard destinationID != nil, let documentID, self.documentID == documentID,
+              let context, self.context == context else {
+            documentChanged()
+            return false
+        }
+        return true
+    }
+    public mutating func documentChanged() { destinationID = nil; context = nil }
+    public mutating func invalidate() { documentChanged(); leaseID = nil; documentID = nil }
     public func permits(_ result: TranscriptRecord, documentID: UUID, visible: Bool,
                         now: Date = Date()) -> Bool {
         visible && result.expiresAt > now && result.destinationID != nil &&
-        result.destinationID == destinationID && self.documentID == documentID && revision == capturedRevision
+        result.destinationID == destinationID && self.documentID == documentID
     }
 }
 
@@ -129,8 +159,12 @@ public struct InsertionGuard: Sendable {
 public struct KeyboardPresence: Codable, Sendable {
     public let destinationID: UUID
     public let updatedAt: Date
-    public init(destinationID: UUID, now: Date = Date()) {
-        self.destinationID = destinationID; updatedAt = now
+    public let recoveryID: UUID?
+    public init(destinationID: UUID, now: Date = Date(), recoveryID: UUID? = nil) {
+        self.destinationID = destinationID; updatedAt = now; self.recoveryID = recoveryID
+    }
+    public func permitsRetry(_ destination: UUID, recoveryID: UUID, at now: Date = Date()) -> Bool {
+        self.recoveryID == recoveryID && permits(destination, at: now)
     }
     public func permits(_ destinationID: UUID, at now: Date = Date()) -> Bool {
         self.destinationID == destinationID && now.timeIntervalSince(updatedAt) >= -1 &&

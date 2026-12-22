@@ -34,7 +34,8 @@ struct PhoneHome: View {
                 }
                 if active && coordinator.state.destinationID == nil && !practiceFocused {
                     DictationPanel(phase: coordinator.state.phase, level: coordinator.state.level,
-                        startedAt: coordinator.state.startedAt, cancel: { coordinator.cancel() }, finish: { coordinator.finish() })
+                        startedAt: coordinator.state.startedAt, cancel: { coordinator.cancel() }, finish: { coordinator.finish() },
+                        reconnecting: coordinator.state.recoveryID != nil)
                         .frame(height: 260).listRowInsets(EdgeInsets())
                 }
                 if let issue = coordinator.state.issue {
@@ -133,6 +134,13 @@ struct PhoneSetup: View {
                 Section("Shortcuts and Control Centre") {
                     Text("Add On Air’s Dictate control in Control Centre, or choose “Dictate with On Air” in Shortcuts or your Action Button settings. Tap again to finish. Allow Live Activities in Settings for background recording.")
                 }
+                Section {
+                    NavigationLink("Dictation diagnostics") {
+                        DiagnosticReport(diagnostics: coordinator.diagnostics)
+                    }.accessibilityIdentifier("diagnostics")
+                } footer: {
+                    Text("Review recent timings and errors on this iPhone. Sharing is optional. Audio, dictated and typed text, and credentials are excluded.")
+                }
                 Section("Privacy") {
                     Text("To avoid opening On Air for every dictation, iOS microphone access stays active in the background. The microphone indicator remains visible. Idle audio is discarded immediately; only active dictations are sent directly to OpenAI. Dismiss On Air’s Live Activity or close On Air to release the microphone. Failed audio stays only in memory for up to five minutes so you can retry. Completed text is briefly saved in a protected, backup-excluded shared file for keyboard delivery; it expires after five minutes and is deleted when consumed or when the app next runs after expiry. No audio files or dictation history are saved. No analytics are collected.")
                     Link("OpenAI data controls", destination: URL(string: "https://platform.openai.com/docs/guides/your-data")!)
@@ -160,6 +168,49 @@ struct PhoneSetup: View {
                 guard !Task.isCancelled, verificationID == id else { return }
                 status = (error as? TranscriptionError)?.localizedDescription ?? "Could not save the key. Try again."
             }
+        }
+    }
+}
+
+private struct DiagnosticReport: View {
+    let diagnostics: SessionDiagnostics?
+    @State private var report = ""
+    @State private var issue: String?
+    private var header: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "On Air \(version) (\(build)) · iOS \(UIDevice.current.systemVersion)"
+    }
+    var body: some View {
+        List {
+            Section {
+                Text(header).font(.subheadline.weight(.medium))
+                ShareLink(item: header + "\n" + report) {
+                    Label("Share report", systemImage: "square.and.arrow.up")
+                }.disabled(report.isEmpty)
+            } footer: {
+                Text("Up to 64 events each from the app and keyboard in the last 24 hours. Times start at the first event shown. iOS may report a crash or hang later. No recordings, field contents or personal identifiers are included.")
+            }
+            Section("Recent events") {
+                if let issue { Text(issue).foregroundStyle(.secondary) }
+                else if report.isEmpty { Text("No recent events").foregroundStyle(.secondary) }
+                else { Text(report).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+            }
+            if !report.isEmpty {
+                Button("Clear report", role: .destructive) {
+                    Task {
+                        do { try await diagnostics?.clear(); report = ""; issue = nil }
+                        catch { issue = "Couldn’t clear diagnostics. Try again." }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Dictation diagnostics")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard let diagnostics else { issue = "Shared keyboard storage unavailable."; return }
+            report = await diagnostics.report()
         }
     }
 }

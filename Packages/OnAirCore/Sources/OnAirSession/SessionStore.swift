@@ -1,3 +1,4 @@
+import notify
 import Foundation
 import Darwin
 
@@ -6,6 +7,7 @@ import Darwin
 public final class SessionStore: Sendable {
     public static let groupID = "group.com.danbarclay.onair.ios"
     public static var notification: CFString { "com.danbarclay.onair.ios.session" as CFString }
+    public static let commandNotification = "com.danbarclay.onair.ios.command"
     public let directory: URL
     private let maximumBytes = 64 * 1_024
 
@@ -40,18 +42,26 @@ public final class SessionStore: Sendable {
 
     public func snapshot() -> SessionSnapshot? { read("state.json") }
     public func publish(_ snapshot: SessionSnapshot) throws {
-        try locked { try write(snapshot, to: "state.json") }
+        // One writer, atomic replacement. A heartbeat must never block a
+        // keyboard command, presence renewal, result save or insertion claim.
+        try write(snapshot, to: "state.json")
         nudge()
     }
-    public func enqueue(_ command: SessionCommand) throws {
+    public func enqueue(_ command: SessionCommand, renewPresence: Bool = false) throws {
         try locked {
             guard try files(prefix: "command-").count < 64 else { throw StoreError.full }
+            if renewPresence, command.action == .start, let destination = command.destinationID {
+                try write(KeyboardPresence(destinationID: destination), to: "keyboard.json")
+            }
             try write(command, to: "command-\(command.id).json")
         }
-        nudge()
+        notify_post(Self.commandNotification)
     }
     public func drain(now: Date = Date()) throws -> [SessionCommand] {
-        try locked {
+        // Most fallback polls have no work. Avoid competing with keyboard
+        // presence or result claims. A new command also sends a notification.
+        guard try !files(prefix: "command-").isEmpty else { return [] }
+        return try locked {
             var commands: [SessionCommand] = []
             for url in try files(prefix: "command-") {
                 if let value: SessionCommand = read(url.lastPathComponent), value.expiresAt > now { commands.append(value) }
@@ -97,6 +107,8 @@ public final class SessionStore: Sendable {
     }
     public func clearResult() throws { try locked { try removeResultFiles() } }
     public func purge(now: Date = Date()) throws {
+        let contents = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        guard contents.contains(where: { $0 == "result.json" || $0 == "claim.json" || $0.hasPrefix("command-") }) else { return }
         try locked {
             if result(now: now) == nil { try removeResultFiles() }
             for url in try files(prefix: "command-") {

@@ -11,15 +11,74 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    Full Access. Use the globe button to return to your usual typing keyboard.
 3. Place the cursor in your app and select On Air from the keyboard list.
    Choosing the keyboard starts one dictation; there is no enable/disable switch.
-4. Tap **Done** to finish the current dictation immediately. The shared Mac
-   animation changes from the red listening glow to the blue processing wave.
+4. Tap **Done** to finish the current dictation immediately. The red
+   listening glow rises with speech and settles in pauses. The travelling
+   wave only appears during blue transcription. Reduce Motion keeps it still.
    After insertion, a tick appears and the keyboard returns to normal typing.
    Choosing On Air again starts a new turn through the same background audio session.
-5. Hiding or switching keyboards cancels the turn and discards audio. Locking
+5. Repeated selection notifications from an unchanged message composer
+   allow automatic insertion. If the host changes the field, edits the text,
+   moves the cursor or cannot confirm the destination, the keyboard keeps
+   listening. After Done, place the cursor and tap **Insert
+   transcript**. On Air cannot safely refocus another app's input on iOS.
+6. Hiding or switching keyboards cancels the turn and discards audio. Locking
    also cancels an active turn; starting a new turn requires an unlocked phone.
    The gated background session remains available. Dismiss On Air's Live Activity
    or close On Air to release the microphone; interruptions and route changes
    release it as well.
+
+## Brief connection losses
+
+On Air keeps the current turn in memory while it streams. If the connection
+drops, keep speaking and tap Done as usual. On a connection error, timeout or
+HTTP 408, 502, 503 or 504, the keyboard shows **Reconnecting…** and can make up
+to two sequential requests using the complete recording. These use the same
+OpenAI file transcription route as Retry transcription and may use API credit.
+A lost response does not prove the server did not process a request.
+
+The delays are one and three seconds. If iOS reports no network route, each
+wait can extend to ten seconds. Before each request, the original keyboard
+must confirm the same document and cursor context for that attempt. Leaving
+the keyboard or changing fields prevents further automatic requests. Direct
+app dictation requires the app to be active. Cancellation and locking discard
+the turn. A completed result still passes the normal insertion checks.
+
+There is no on-disk audio queue. If the connection stays down, use **Retry
+transcription** while the app still holds the recording (up to five minutes).
+A manual retry is a single request. Unavailable credentials, rate limits,
+empty audio and local storage errors do not trigger automatic replay.
+
+## Troubleshooting the 1.3.2 beta
+
+The **Allow microphone access** button in On Air is the only way the app
+requests microphone consent. Returning from the keyboard does not trigger the
+permission dialog. Full Access is a separate iOS keyboard setting. If the
+microphone stops unexpectedly, open On Air. **Retry transcription** uses the
+audio already captured when available. **Try microphone again** restarts the
+session when no audio could be saved.
+
+After a stall or crash, reopen On Air and choose **Setup → Dictation
+diagnostics → Share report**. Review the report before sharing and include a
+short description of the last action. **Clear report** removes local events.
+The app and keyboard each keep up to 64 events in separate protected files in
+the backup-excluded App Group. Each write drops entries older than 24 hours
+from that file. Reports exclude older events even before another write. The
+keyboard can only write events with Full Access. There is no automatic upload.
+
+The report includes the current app build and iOS version. Relative times start
+at the oldest displayed event. Command receipts measure time since the command
+was created. Recording and initial ready events measure time to first audio.
+Retry waiting and retry sent show the attempt number. Retry stopped means
+the destination or network was no longer available. Result saved measures
+time since finalisation began. An inputUnchanged event
+means the host repeated an input notification for the same document and cursor
+context. A destinationChanged event means the keyboard could no longer confirm
+that context. Neither event contains field values. Insertion requested means
+the keyboard called the host's insertion API. It cannot prove that the host
+accepted the edit. When iOS delivers MetricKit diagnostics the app records only
+the numeric crash signal or hang duration at receipt. Delivery may be delayed
+or unavailable. Reports contain no audio, transcripts, field contents, key
+values, host names, account identifiers or raw Apple payloads.
 
 ## Why the microphone session stays active
 
@@ -47,6 +106,12 @@ The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
 for background starts. Their physical-device behaviour remains to be checked.
 
+The keyboard compares a short-lived, process-local fingerprint of the input
+before and after the cursor and the selection. It checks the system document
+identifier separately. Neither the fingerprint nor any input text goes into the
+shared session or the diagnostic report. A missing document identifier disables
+automatic insertion for the rest of that turn, including during field changes.
+
 ## Local checks
 
 ```sh
@@ -65,9 +130,43 @@ The portable package includes transcription, formatting, rendering and session
 contracts. Mac targets import it; standalone compiler checks compile the same
 sources directly. Credentials and OS input/audio ownership remain platform-specific.
 
+## Exercising the installed extension
+
+For a separate simulator-only integration check, build the scheme with
+`xcodebuild -project OnAir.xcodeproj -scheme OnAirPhone -destination "id=$IOS_SIMULATOR_UDID" -derivedDataPath .build/keyboard-host build-for-testing`.
+Keep simulator signing enabled for App Groups. Use a fresh, dedicated simulator
+and install both OnAirPhone.app and OnAirInputFixture.app from its Debug products.
+Add the keyboard in simulated Settings and check the Full Access instructions
+before enabling that permission. Launch the fixture with
+`xcrun simctl launch "$IOS_SIMULATOR_UDID" com.danbarclay.onair.ios.fixture --host-keyboard`.
+
+The fixture owns the production coordinator in the foreground and supplies
+synthetic loud and quiet passages and a fixed synthetic response. It shares the simulator's session
+directory with the actual extension. Use the globe to select On Air, wait for
+Listening, tap Done and check for exactly one insertion and a return to typing.
+Alternate fields for 20 turns. Change fields mid-turn and verify that no text
+appears until Insert transcript is tapped. Switch keyboards while listening
+and verify that capture ends. Quit the fixture before opening On Air. Test the
+report and clear controls separately. This does not test iPhone background
+scheduling, a real audio route, a live API request or a third-party host.
+
+Add `--drop-connection` to `--host-keyboard` to simulate a live disconnect,
+a timeout on the first file request and recovery on the second. Confirm one
+insertion and a return to typing. Change the field during Reconnecting and
+verify that the keyboard offers manual retry instead of sending again.
+
+On a clean simulator, open a built-in Messages sample conversation and focus
+the composer. Launch the fixture with both `--host-keyboard --test-other-host`
+and immediately return to Messages. The simulator fixture requests up to
+18 seconds of background execution to drive the installed extension. Select
+On Air and tap Done. Verify one automatic insertion without sending anything.
+Repeat with an existing draft, then move the cursor during a turn and verify
+insertion waits for a tap. This exercises the real Messages composer with a
+simulated audio source. The fixture is excluded from the TestFlight app.
+
 ## Validation status
 
-The implementation has passed twenty portable transport, insertion and real PCM
+The original implementation passed twenty portable transport, insertion and real PCM
 mailbox checks, the existing Mac core checks, iPhone simulator UI checks and
 a Mac Debug build. The Mac E2E run covered 75 tests; a blue endpoint rounding
 regression found there was fixed and both visual checks rerun successfully with
@@ -79,10 +178,9 @@ no idle PCM or network appends, fresh destination IDs per turn, Done, lost keybo
 leases, lock cancellation and explicit session shutdown. One-shot app dictation
 still releases the engine on Done.
 
-The simulator checks establish presentation and setup behaviour, not working
-physical microphone capture or background keyboard dictation. Startup failure/recovery and permission revocation use the production coordinator with controlled audio/network boundaries. Stale connection status preserves the last known consent and error; it never serves as proof of live capture. Optional Live Activity creation cannot block keyboard dictation. Native permission actions distinguish undecided, allowed and denied access.
+The original simulator checks covered presentation and setup. The separate host check exercises actual keyboard insertion on the simulator. Startup failure/recovery and permission revocation use the production coordinator with controlled audio/network boundaries. Stale connection status preserves the last known consent and error; it never serves as proof of live capture. Optional Live Activity creation cannot block keyboard dictation. Native permission actions distinguish undecided, allowed and denied access.
 
-On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Try microphone again** prepares capture in the foreground; a call or another higher-priority audio session may need to finish first. Startup diagnostics record error domain/code and foreground status only.
+On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Try microphone again** prepares capture in the foreground; a call or another higher-priority audio session may need to finish first. Startup failure events in the shared report include only a numeric code and elapsed time.
 
 The initial development beta was installed on the paired iPhone Duo. Exact
 build availability and TestFlight delivery status are recorded on the
@@ -90,7 +188,7 @@ build availability and TestFlight delivery status are recorded on the
 real dictations, audio routes/interruptions, energy use, lock handling and real
 host-app compatibility still need acceptance checks. Follow the matrix in
 [the approved plan](IOS-BETA-PLAN.md).
-Do not describe this early simulator build as an installed, verified beta.
+
 
 The [iOS release instructions](RELEASING.md#internal-iphone-beta) describe local
 account-based delivery and the separate internal-only CI workflow. Build
@@ -100,5 +198,5 @@ an upload alone does not establish internal tester access.
 Completed text uses a protected, backup-excluded App Group file for delivery.
 It expires after five minutes and is deleted when consumed or on the next
 execution after expiry. Raw audio is never written to disk. Failed audio is
-retained only in memory for up to five minutes for an explicit retry. Ordinary
+retained only in memory for up to five minutes for retry. Ordinary
 typed text and surrounding field content are not sent to the app or OpenAI.

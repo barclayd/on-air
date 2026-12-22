@@ -12,6 +12,6 @@ let package = Package(
     targets: [
         .target(name: "OnAirCore"), .target(name: "OnAirVisuals"),
         .target(name: "OnAirSession"),
-        .testTarget(name: "OnAirSessionTests", dependencies: ["OnAirSession", "OnAirCore"]),
+        .testTarget(name: "OnAirSessionTests", dependencies: ["OnAirSession", "OnAirCore", "OnAirVisuals"]),
     ]
 )

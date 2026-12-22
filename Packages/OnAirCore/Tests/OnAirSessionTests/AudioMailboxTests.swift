@@ -2,6 +2,7 @@ import AVFAudio
 import Foundation
 import Testing
 @testable import OnAirCore
+import OnAirVisuals
 
 struct AudioMailboxTests {
     private func buffers() throws -> (AVAudioPCMBuffer, AVAudioConverter, AVAudioFormat) {
@@ -45,6 +46,34 @@ struct AudioMailboxTests {
         mailbox.receive(buffer, converter: converter, output: output)
         #expect(mailbox.take().pcm.isEmpty)
     }
+    @Test func shortSpeechPeaksSurviveUntilTheNextMeterRead() throws {
+        let (buffer, converter, output) = try buffers()
+        let mailbox = AudioMailbox()
+        mailbox.gate(true)
+        mailbox.receive(buffer, converter: converter, output: output)
+        for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![0][i] = 0 }
+        mailbox.receive(buffer, converter: converter, output: output)
+        #expect(mailbox.take().level > 0.8)
+        mailbox.receive(buffer, converter: converter, output: output)
+        #expect(mailbox.take().level < 0.01)
+    }
+
+    @Test func speechAcceleratesTheWaveContinuouslyAndSilenceSettlesIt() {
+        var envelope = LevelEnvelope()
+        let quiet = envelope.motionTime(at: 1) - envelope.motionTime(at: 0)
+        envelope.update(1, at: 1)
+        #expect(envelope.value(at: 1.1) > 0.7)
+        let loud = envelope.motionTime(at: 2) - envelope.motionTime(at: 1)
+        #expect(loud > quiet * 4)
+        let position = envelope.motionTime(at: 2)
+        envelope.update(0, at: 2)
+        #expect(abs(envelope.motionTime(at: 2) - position) < 0.00001)
+        #expect(envelope.motionTime(at: 2.01) > position)
+        #expect(envelope.value(at: 2.1) > 0.5)
+        #expect(envelope.value(at: 3) < 0.01)
+        #expect(abs(envelope.motionTime(at: 4) - envelope.motionTime(at: 3) - quiet) < 0.01)
+    }
+
     @Test func conversionProduces24kPCMAndVoiceLevels() throws {
         let (buffer, converter, output) = try buffers(); let mailbox = AudioMailbox()
         mailbox.gate(true)

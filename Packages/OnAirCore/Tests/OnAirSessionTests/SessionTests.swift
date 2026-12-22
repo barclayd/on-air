@@ -8,6 +8,118 @@ struct SessionTests {
     private func temporaryStore() throws -> SessionStore {
         try SessionStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("onair-test-\(UUID())"))
     }
+    @Test func retriesRequireFreshKeyboardConfirmationForThisAttemptAndDestination() {
+        let destination = UUID(), challenge = UUID()
+        let recording = KeyboardPresence(destinationID: destination, now: now)
+        #expect(!recording.permitsRetry(destination, recoveryID: challenge, at: now))
+        let approved = KeyboardPresence(destinationID: destination, now: now, recoveryID: challenge)
+        #expect(approved.permitsRetry(destination, recoveryID: challenge, at: now))
+        #expect(!approved.permitsRetry(UUID(), recoveryID: challenge, at: now))
+        #expect(!approved.permitsRetry(destination, recoveryID: UUID(), at: now))
+        #expect(!approved.permitsRetry(destination, recoveryID: challenge, at: now.addingTimeInterval(0.8)))
+    }
+
+    @Test func repeatedSelectionOfAnEmptyComposerAllowsDelivery() {
+        let empty = InsertionContext(before: nil, selection: nil, after: "", hasText: false)
+        let equivalent = InsertionContext(before: "", selection: "", after: nil, hasText: false)
+        #expect(empty != nil && equivalent == empty)
+        let document = UUID()
+        var guardrail = InsertionGuard()
+        let id = guardrail.capture(documentID: document, context: empty)
+        let result = TranscriptRecord(turnID: UUID(), destinationID: id, text: "Fixture", now: now)
+        for _ in 0..<4 {
+            let unchanged = guardrail.revalidate(documentID: document, context: equivalent)
+            #expect(unchanged)
+        }
+        #expect(guardrail.permits(result, documentID: document, visible: true, now: now))
+        let replacement = guardrail.revalidate(documentID: UUID(), context: equivalent)
+        #expect(!replacement)
+        #expect(!guardrail.permits(result, documentID: document, visible: true, now: now))
+    }
+
+    @Test func missingDocumentDuringHandoffKeepsCaptureWithoutAutomaticDelivery() {
+        let empty = InsertionContext(before: nil, selection: nil, after: nil, hasText: false)
+        var target = InsertionGuard()
+        let lease = target.capture(documentID: nil, context: empty)
+        #expect(target.leaseID == lease && target.destinationID == nil)
+        let id = target.capture(documentID: UUID(), context: empty)
+        let same = target.revalidate(documentID: nil, context: empty)
+        #expect(!same && target.leaseID == id && target.destinationID == nil)
+    }
+
+    @Test func editsSelectionAndUnavailableContextRequireManualInsertion() {
+        let document = UUID()
+        let original = InsertionContext(before: "ab", selection: nil, after: "c", hasText: true)
+        let unavailable = InsertionContext(before: nil, selection: nil, after: nil, hasText: true)
+        #expect(unavailable == nil)
+        for change in [
+            InsertionContext(before: "ax", selection: nil, after: "c", hasText: true),
+            InsertionContext(before: "a", selection: nil, after: "bc", hasText: true),
+            InsertionContext(before: "a", selection: "b", after: "c", hasText: true),
+            unavailable
+        ] {
+            var guardrail = InsertionGuard()
+            let id = guardrail.capture(documentID: document, context: original)
+            let repeated = guardrail.revalidate(documentID: document, context: original)
+            let moved = guardrail.revalidate(documentID: document, context: change)
+            let returned = guardrail.revalidate(documentID: document, context: original)
+            #expect(repeated && !moved && !returned)
+            #expect(guardrail.leaseID == id && guardrail.destinationID == nil)
+        }
+        var guardrail = InsertionGuard()
+        guardrail.capture(documentID: document, context: unavailable)
+        let repeated = guardrail.revalidate(documentID: document, context: unavailable)
+        #expect(!repeated)
+    }
+
+    @Test func selectionChangeProtectsInsertionWithoutEndingCapture() {
+        let document = UUID()
+        var target = InsertionGuard()
+        let destination = target.capture(documentID: document)
+        let record = TranscriptRecord(turnID: UUID(), destinationID: destination, text: "Fixture", now: now)
+        target.documentChanged()
+        #expect(target.leaseID == destination)
+        #expect(!target.permits(record, documentID: document, visible: true, now: now))
+        target.invalidate()
+        #expect(target.leaseID == nil)
+        #expect(target.capture(documentID: document) != destination)
+        #expect(!target.permits(record, documentID: document, visible: true, now: now))
+    }
+
+    @Test func startAndPresenceArriveTogetherAndAnUnrelatedCommandCannotRenew() throws {
+        let store = try temporaryStore(); defer { try? FileManager.default.removeItem(at: store.directory) }
+        let destination = UUID()
+        let start = SessionCommand(action: .start, snapshot: SessionSnapshot(), destinationID: destination)
+        try store.enqueue(start, renewPresence: true)
+        #expect(store.keyboardPresence()?.permits(destination) == true)
+        #expect(try store.drain().first?.id == start.id)
+        try store.clearKeyboardPresence(destinationID: destination)
+        try store.enqueue(SessionCommand(action: .finish, snapshot: SessionSnapshot(), destinationID: destination), renewPresence: true)
+        #expect(store.keyboardPresence() == nil)
+    }
+
+    @Test func reportIsBoundedRedactedAndSurvivesRelaunch() async throws {
+        let store = try temporaryStore(); defer { try? FileManager.default.removeItem(at: store.directory) }
+        let log = SessionDiagnostics(store: store)
+        let record = TranscriptRecord(turnID: UUID(), destinationID: UUID(), text: "Private test content", now: now)
+        try store.save(record)
+        for i in 0..<75 { log.record(.keyboard, .commandQueued, now: now.addingTimeInterval(Double(i))) }
+        log.record(.app, .startFailed, since: now, code: -50, now: now.addingTimeInterval(1))
+        log.record(.app, .hangReceived, duration: 3.25, now: now.addingTimeInterval(2))
+        log.record(.app, .crashSignalReceived, code: 6, now: now.addingTimeInterval(3))
+        let reopened = SessionDiagnostics(store: try SessionStore(directory: store.directory))
+        let report = await reopened.report(now: now.addingTimeInterval(80))
+        #expect(report.split(separator: "\n").count == 67)
+        #expect(report.contains("startFailed  1000ms  code=-50"))
+        #expect(report.contains("hangReceived  3250ms"))
+        #expect(report.contains("crashSignalReceived  code=6"))
+        #expect(!report.contains(record.text))
+        #expect(!report.contains(record.turnID.uuidString))
+        #expect(await reopened.report(now: now.addingTimeInterval(90_000)).isEmpty)
+        try await reopened.clear()
+        #expect(await log.report(now: now.addingTimeInterval(80)).isEmpty)
+        #expect(store.result(now: now)?.turnID == record.turnID)
+    }
     @Test func keyboardCaptureRequiresFreshMatchingPresence() throws {
         let store = try temporaryStore(); defer { try? FileManager.default.removeItem(at: store.directory) }
         let destination = UUID()

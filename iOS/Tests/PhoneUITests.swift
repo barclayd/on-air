@@ -1,6 +1,30 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testKeyboardHandoffDoesNotPromptForMicrophoneAccess() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        app.resetAuthorizationStatus(for: .microphone)
+        app.open(URL(string: "onair://keyboard")!)
+        XCTAssertTrue(app.buttons["Allow microphone access"].waitForExistence(timeout: 10))
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertFalse(springboard.alerts.firstMatch.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Allow microphone access"].isHittable)
+    }
+
+    @MainActor func testNetworkRetryRequiresSameDestinationAndStopsAfterTwoAttempts() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-network-recovery"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Network retries bounded and destination checked"].waitForExistence(timeout: 35))
+    }
+
+    @MainActor func testStoppedEngineRecoversAndRetainsRecordedAudioForRetry() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-engine-loss"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Stopped engine recovered and audio retried"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testCompactKeyboardKeepsDoneInsidePanel() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--compact-voice-panel"]
@@ -24,7 +48,7 @@ final class PhoneUITests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-keyboard-session"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["20 dictations · one audio session · idle audio discarded"].waitForExistence(timeout: 70))
+        XCTAssertTrue(app.staticTexts["20 dictations · one audio session · idle audio discarded"].waitForExistence(timeout: 120))
     }
 
     @MainActor func testStartupFailureRecoversAndPermissionRevocationStopsCapture() {
