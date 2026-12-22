@@ -380,7 +380,9 @@ final class SessionCoordinator: ObservableObject {
             } else { publish() }
         }
         if now.timeIntervalSince(lastDrain) >= 0.25 { drainCommands(now: now) }
-        if now.timeIntervalSince(lastPublished) >= (state.phase == .ready ? 0.5 : 0.1) {
+        // Publish samples at the capture tick only while speech is being metered.
+        let interval = state.phase == .ready ? 0.5 : (state.phase == .recording ? 0.05 : 0.1)
+        if now.timeIntervalSince(lastPublished) >= interval {
             if state.phase != .off && state.phase != .failed { publish(updateActivity: false) }
         }
         if now.timeIntervalSince(lastPurge) > 1 {

@@ -11,12 +11,15 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    Full Access. Use the globe button to return to your usual typing keyboard.
 3. Place the cursor in your app and select On Air from the keyboard list.
    Choosing the keyboard starts one dictation; there is no enable/disable switch.
-4. Tap **Done** to finish the current dictation immediately. The shared Mac
-   animation changes from the red listening glow to the blue processing wave.
+4. Tap **Done** to finish the current dictation immediately. The red
+   listening wave rises and speeds up with speech, settles in pauses, then
+   turns blue while processing. Reduce Motion keeps the presentation still.
    After insertion, a tick appears and the keyboard returns to normal typing.
    Choosing On Air again starts a new turn through the same background audio session.
-5. If the host app changes the field or selection during a recording, the
-   keyboard keeps listening. After Done, place the cursor and tap **Insert
+5. Repeated selection notifications from an unchanged message composer
+   allow automatic insertion. If the host changes the field, edits the text,
+   moves the cursor or cannot confirm the destination, the keyboard keeps
+   listening. After Done, place the cursor and tap **Insert
    transcript**. On Air cannot safely refocus another app's input on iOS.
 6. Hiding or switching keyboards cancels the turn and discards audio. Locking
    also cancels an active turn; starting a new turn requires an unlocked phone.
@@ -44,7 +47,10 @@ keyboard can only write events with Full Access. There is no automatic upload.
 The report includes the current app build and iOS version. Relative times start
 at the oldest displayed event. Command receipts measure time since the command
 was created. Recording and initial ready events measure time to first audio.
-Result saved measures time since finalisation began. Insertion requested means
+Result saved measures time since finalisation began. An inputUnchanged event
+means the host repeated an input notification for the same document and cursor
+context. A destinationChanged event means the keyboard could no longer confirm
+that context. Neither event contains field values. Insertion requested means
 the keyboard called the host's insertion API. It cannot prove that the host
 accepted the edit. When iOS delivers MetricKit diagnostics the app records only
 the numeric crash signal or hang duration at receipt. Delivery may be delayed
@@ -77,6 +83,12 @@ The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
 for background starts. Their physical-device behaviour remains to be checked.
 
+The keyboard compares a short-lived, process-local fingerprint of the input
+before and after the cursor and the selection. It checks the system document
+identifier separately. Neither the fingerprint nor any input text goes into the
+shared session or the diagnostic report. A missing document identifier disables
+automatic insertion for the rest of that turn, including during field changes.
+
 ## Local checks
 
 ```sh
@@ -106,7 +118,7 @@ before enabling that permission. Launch the fixture with
 `xcrun simctl launch "$IOS_SIMULATOR_UDID" com.danbarclay.onair.ios.fixture --host-keyboard`.
 
 The fixture owns the production coordinator in the foreground and supplies
-synthetic audio and a fixed synthetic response. It shares the simulator's session
+synthetic loud and quiet passages and a fixed synthetic response. It shares the simulator's session
 directory with the actual extension. Use the globe to select On Air, wait for
 Listening, tap Done and check for exactly one insertion and a return to typing.
 Alternate fields for 20 turns. Change fields mid-turn and verify that no text
@@ -114,6 +126,15 @@ appears until Insert transcript is tapped. Switch keyboards while listening
 and verify that capture ends. Quit the fixture before opening On Air. Test the
 report and clear controls separately. This does not test iPhone background
 scheduling, a real audio route, a live API request or a third-party host.
+
+On a clean simulator, open a built-in Messages sample conversation and focus
+the composer. Launch the fixture with both `--host-keyboard --test-other-host`
+and immediately return to Messages. The simulator fixture requests up to
+18 seconds of background execution to drive the installed extension. Select
+On Air and tap Done. Verify one automatic insertion without sending anything.
+Repeat with an existing draft, then move the cursor during a turn and verify
+insertion waits for a tap. This exercises the real Messages composer with a
+simulated audio source. The fixture is excluded from the TestFlight app.
 
 ## Validation status
 

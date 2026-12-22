@@ -32,6 +32,7 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     var starts = 0
     var stops = 0
     var startupError: Error?
+    var simulateSpeech = false
     private var heartbeat: Task<Void, Never>?
     func start(collecting: Bool) throws {
         starts += 1
@@ -46,9 +47,17 @@ private struct SyntheticAudioTap: @unchecked Sendable {
         // Real input arrives after engine startup returns to the coordinator.
         heartbeat?.cancel()
         heartbeat = Task {
+            let start = Date()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled, running else { return }
+                if simulateSpeech {
+                    let t = Date().timeIntervalSince(start)
+                    let phrase = t.truncatingRemainder(dividingBy: 5)
+                    let gain = phrase < 3.2 ? min(1, phrase) * (0.12 + 0.11 * sin(13 * t)) : 0
+                    let samples = buffer.floatChannelData![0]
+                    for i in 0..<9_600 { samples[i] = Float(gain * sin(Double(i) * 2 * .pi / 240)) }
+                }
                 callback(buffer, AVAudioTime(sampleTime: 0, atRate: 48_000))
             }
         }
@@ -370,6 +379,8 @@ private extension SessionCoordinator {
 /// A real text input host for the installed keyboard extension on a dedicated
 /// simulator. Only capture and the remote transcription response are synthetic.
 private struct KeyboardHost: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var background = UIBackgroundTaskIdentifier.invalid
     @State private var first = ""
     @State private var second = ""
     @State private var status = "Starting"
@@ -382,10 +393,26 @@ private struct KeyboardHost: View {
             TextField("Second field", text: $second).accessibilityIdentifier("hostSecond")
             Spacer()
         }.textFieldStyle(.roundedBorder).padding(24)
+        .onChange(of: scenePhase) { _, phase in
+            // A short, explicit simulator window for exercising the installed
+            // extension in Messages. No microphone or production background mode.
+            guard ProcessInfo.processInfo.arguments.contains("--test-other-host") else { return }
+            if phase == .inactive && background == .invalid {
+                background = UIApplication.shared.beginBackgroundTask { endWindow() }
+            } else if phase == .active {
+                endWindow()
+            }
+        }
+        .task(id: background) {
+            guard background != .invalid else { return }
+            do { try await Task.sleep(for: .seconds(18)) } catch { return }
+            endWindow()
+        }
         .task {
             do {
                 let store = try SessionStore.appGroup()
                 let capture = FixtureCapture(), client = FixtureTranscriber()
+                capture.simulateSpeech = true
                 let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
                     validateKey: {}, microphonePermission: { true }, systemIntegration: false)
                 defer { session.turnOff() }
@@ -400,6 +427,12 @@ private struct KeyboardHost: View {
                 }
             } catch { status = "Shared session unavailable" }
         }
+    }
+
+    private func endWindow() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 }
 #endif

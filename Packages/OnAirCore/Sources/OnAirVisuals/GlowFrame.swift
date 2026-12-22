@@ -95,13 +95,25 @@ public struct LevelEnvelope {
     private var origin = 0.0
     private var target = 0.0
     private var changedAt = 0.0
+    private var accumulated = 0.0
+    private var response: Double { target > origin ? 0.075 : 0.19 }
 
     public func value(at time: Double) -> Double {
-        let response = target > origin ? 0.075 : 0.19
         return target + (origin - target) * exp(-max(0, time - changedAt) / response)
     }
 
+    // Integrate the same attack/release curve used for height. Multiplying
+    // elapsed time by the latest level would jump backwards between syllables.
+    private func area(at time: Double) -> Double {
+        accumulated + target * max(0, time - changedAt) + (origin - value(at: time)) * response
+    }
+
+    public func motionTime(at time: Double) -> Double {
+        0.32 * time + 1.5 * area(at: time)
+    }
+
     public mutating func update(_ level: Double, at time: Double) {
+        accumulated = area(at: time)
         origin = value(at: time)
         target = level
         changedAt = time

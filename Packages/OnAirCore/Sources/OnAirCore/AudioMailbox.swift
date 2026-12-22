@@ -19,7 +19,7 @@ public final class AudioMailbox: @unchecked Sendable {
     public func gate(_ enabled: Bool) {
         lock.lock(); defer { lock.unlock() }
         resetPending = true
-        collecting = enabled; batch.pcm.removeAll(keepingCapacity: false); batch.overflow = false
+        collecting = enabled; batch.level = 0; batch.pcm.removeAll(keepingCapacity: false); batch.overflow = false
     }
     /// Construct the AVFoundation callback outside the capture owner's main actor.
     /// Creating it inside AudioCapture.start inherits that actor on iOS and traps
@@ -49,11 +49,13 @@ public final class AudioMailbox: @unchecked Sendable {
         batch.pcm.append(UnsafeBufferPointer(start: UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: length * 2))
         var square = 0.0
         for i in 0..<length { let v = Double(samples[i]) / 32768; square += v * v }
-        batch.level = min(1, max(0, (20 * log10(max(0.00001, sqrt(square / Double(max(1, length))))) + 55) / 45))
+        // Match the Mac meter. Preserve short syllables across taps in one batch.
+        let decibels = 20 * log10(max(0.000_001, sqrt(square / Double(max(1, length)))))
+        batch.level = max(batch.level, pow(min(1, max(0, (decibels + 55) / 40)), 0.85))
     }
     public func take() -> Batch {
         lock.lock(); defer { lock.unlock() }
-        let value = batch; batch.pcm.removeAll(keepingCapacity: true); batch.overflow = false
+        let value = batch; batch.level = 0; batch.pcm.removeAll(keepingCapacity: true); batch.overflow = false
         return value
     }
 }
