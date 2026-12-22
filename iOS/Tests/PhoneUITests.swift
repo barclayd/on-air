@@ -1,6 +1,45 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testPauseReleasesBeforeTranscriptionAndFallsBackToLowerVolume() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-pause"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pause released before transcription"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testPlaybackPreferenceDefaultsToPauseAndPersists() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        let picker = app.buttons["settings.playback"]
+        func openSetup() {
+            app.launch()
+            app.buttons["Setup"].tap()
+            if !picker.waitForExistence(timeout: 1) || !picker.isHittable {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.68))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -285)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        openSetup()
+        XCTAssertTrue(picker.label.contains("Pause"))
+        picker.tap()
+        app.buttons["Lower volume"].tap()
+        app.terminate()
+        openSetup()
+        XCTAssertTrue(picker.label.contains("Lower volume"))
+        picker.tap()
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(picker.label.contains("Pause"))
+    }
+
+    @MainActor func testDuckingFollowsCaptureAndReleasesOnRestoreFailure() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-playback"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Playback restored or session released"].waitForExistence(timeout: 15))
+    }
+
     @MainActor func testModelsSwitchBetweenTurnsAndReplayOnlyCompletedRecordings() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-models"]
@@ -15,6 +54,7 @@ final class PhoneUITests: XCTestCase {
         let delay = app.descendants(matching: .any)["settings.live-delay"].firstMatch
         func toggleThinking() {
             // SwiftUI exposes the entire row as the switch. Tap the trailing control.
+            XCTAssertTrue(thinking.wait(for: \.isHittable, toEqual: true, timeout: 5))
             thinking.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         }
         func openSetup() {
@@ -22,6 +62,14 @@ final class PhoneUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Setup"].waitForExistence(timeout: 10))
             app.buttons["Setup"].tap()
             XCTAssertTrue(model.waitForExistence(timeout: 5))
+            // Leave space for the row below the picker when its content
+            // changes on a short screen, including the Duo's outer display.
+            if app.frame.height < 750 {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+                XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            }
         }
         openSetup()
         XCTAssertTrue(model.label.contains("GPT-6.3 Astra"))
@@ -60,8 +108,9 @@ final class PhoneUITests: XCTestCase {
             app.launch()
             app.buttons["Setup"].tap()
             let slider = app.sliders["settings.glow"]
-            XCTAssertTrue(slider.waitForExistence(timeout: 5))
-            if !slider.isHittable { app.swipeUp() }
+            // On the Duo the form creates the slider only once scrolled into view.
+            if !slider.waitForExistence(timeout: 1) || !slider.isHittable { app.swipeUp() }
+            XCTAssertTrue(slider.wait(for: \.isHittable, toEqual: true, timeout: 5))
             return slider
         }
         let slider = openSlider()
@@ -206,7 +255,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Turn microphone off"].exists)
         XCTAssertFalse(app.buttons["Cancel dictation"].exists)
         app.buttons["Simulate insertion"].tap()
-        XCTAssertTrue(app.staticTexts["Inserted"].exists)
+        XCTAssertFalse(app.staticTexts["Inserted"].exists)
         XCTAssertEqual(app.textFields["firstField"].value as? String, "A little less typing.")
         XCTAssertTrue(app.buttons["previewStart"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Listening"].exists)

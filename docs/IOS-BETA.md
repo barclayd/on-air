@@ -14,8 +14,9 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
 4. Tap **Done** to finish the current dictation immediately. The red
    listening glow rises with speech and settles in pauses. The travelling
    wave only appears during blue transcription. Reduce Motion keeps it still.
-   After insertion, a tick appears and the keyboard returns to normal typing.
-   Choosing On Air again starts a new turn through the same background audio session.
+   After insertion the keyboard returns directly to typing. VoiceOver still
+   announces delivery.
+   Choosing On Air again starts a new turn.
 5. Repeated selection notifications from an unchanged message composer
    allow automatic insertion. If the host changes the field, edits the text,
    moves the cursor or cannot confirm the destination, the keyboard keeps
@@ -41,6 +42,19 @@ remembers the selected model, Live delay and Astra switch on this device.
 The keyboard, Shortcuts and Control Centre all use this choice. Change it
 between dictations. If the key lacks access to a model, choose another in
 Setup before recording again.
+
+## Music and videos
+
+Open **On Air → Setup → Other audio**. The choice applies to the next
+recording and stays on this iPhone.
+
+- **Pause** is the default. When iOS reports primary audio playing, On Air
+  requests an interruption for the recording. Done tells iOS that playback
+  can resume immediately, even while the transcript is pending. The player
+  decides whether to resume. Some apps need another tap on Play.
+- **Lower volume** keeps the audio playing and asks iOS to turn it down
+  while recording. On Air also uses this behaviour when iOS declines the
+  pause request or reports no primary playback.
 
 ## Tuning the red light
 
@@ -113,10 +127,29 @@ including with Full Access ([Apple keyboard capabilities](https://developer.appl
 background mode retains microphone capture to avoid switching apps per dictation.
 On Air uses the same architecture: finishing setup prepares an audio session in
 its containing app, then the keyboard sends commands over protected shared storage.
-Done closes the audio gate before transcription; the engine remains running for
-the next selection. Idle samples are discarded before PCM conversion, retention
+Done closes the audio gate before transcription. Idle samples are discarded before PCM conversion, retention
 or networking. The orange iOS microphone indicator therefore remains visible.
-Background audio mixes with other apps instead of pausing their playback.
+
+The ready session always mixes with other apps. To pause primary playback
+On Air requests a nonmixing session. When recording ends, it stops the engine,
+[notifies interrupted apps](https://developer.apple.com/documentation/avfaudio/avaudiosession/setactiveoptions/notifyothersondeactivation)
+and prepares a mixing session again if the keyboard needs it. If iOS refuses
+to restart the microphone, the completed recording can still be transcribed.
+Open On Air to reconnect for a new turn.
+
+Lower volume keeps the engine running between turns. On the built-in microphone and speaker, On Air uses
+[Apple voice processing](https://developer.apple.com/videos/play/wwdc2023/10235/)
+for echo cancellation. It requests maximum attenuation of other apps while
+recording, including pauses, and minimum attenuation while ready or transcribing.
+Done changes the level immediately, before any network recovery. Cancelling,
+switching away or locking the phone also ends the recording.
+
+Other routes and devices that cannot start voice processing use the session's
+[temporary ducking option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)
+and request echo cancellation where available. If iOS refuses to clear the
+volume reduction, On Air releases the session. Reopen On Air to prepare the
+microphone in that case. The system controls the actual level. On Air never
+moves the volume slider or sends playback commands.
 There are no enable switches or session-duration controls.
 
 A terminated app or released audio session still needs a foreground start under
@@ -126,6 +159,25 @@ is used. An established session has no handoff expiry and is reused after Done,
 keyboard changes and locking. Background resumption, routes, battery impact and
 cross-app insertion still need physical-device checks. Active dictations and
 completed transcript delivery are each limited to five minutes.
+
+To check playback on a physical iPhone, start a spoken video through the
+built-in speaker and open On Air. Confirm playback continues while it is ready.
+Dictate into an empty draft twice with each setting. Check for a pause or a
+volume drop during recording, resumption when the panel turns blue and no
+words from the video in the draft. Repeat, switching keyboards mid-recording. Confirm that selecting On Air
+again starts another recording. With headphones connected, check that playback
+stays on the headphones. The simulator checks the requested processing levels
+with synthetic input and the fallback options on an inactive audio session.
+It cannot measure the speaker level.
+
+Diagnostics distinguish a pause request (`mediaPauseRequested`), a refused
+request (`mediaPauseUnavailable`), release (`mediaResumeRequested`) and a
+failed microphone restart (`readyRestartFailed`). For volume reduction they
+record whether the session reports the request at recording start
+(`duckingEnabled` or `duckingUnavailable`) and when it clears (`duckingEnded`).
+`voiceProcessingEnabled` indicates the voice-processing input node is active.
+`echoCancellationEnabled` indicates voice processing or active session echo cancellation.
+These events cannot confirm how loud another app sounded.
 
 The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
@@ -212,7 +264,7 @@ still releases the engine on Done.
 
 The original simulator checks covered presentation and setup. The separate host check exercises actual keyboard insertion on the simulator. Startup failure/recovery and permission revocation use the production coordinator with controlled audio/network boundaries. Stale connection status preserves the last known consent and error; it never serves as proof of live capture. Optional Live Activity creation cannot block keyboard dictation. Native permission actions distinguish undecided, allowed and denied access.
 
-On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Try microphone again** prepares capture in the foreground; a call or another higher-priority audio session may need to finish first. Startup failure events in the shared report include only a numeric code and elapsed time.
+On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Reconnect microphone** prepares capture in the foreground. A call or another higher-priority audio session may need to finish first. Startup failure events in the shared report include only a numeric code and elapsed time.
 
 The initial development beta was installed on the paired iPhone Duo. Exact
 build availability and TestFlight delivery status are recorded on the

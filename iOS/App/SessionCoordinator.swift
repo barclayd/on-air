@@ -208,7 +208,10 @@ final class SessionCoordinator: ObservableObject {
         }
         captureRequestedAt = Date()
         state.audioAt = nil
-        do { try capture.start(collecting: !readyOnly) }
+        do {
+            if readyOnly { try capture.start(collecting: false) }
+            else { try beginCapture() }
+        }
         catch {
             let failure = error as NSError
             diagnostics?.record(.app, .startFailed, since: captureRequestedAt, code: failure.code)
@@ -249,7 +252,29 @@ final class SessionCoordinator: ObservableObject {
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
         beginTranscription()
-        capture.mailbox.gate(true); publish()
+        do { try beginCapture() }
+        catch { lostAudio(.startFailed); return }
+        publish()
+    }
+
+    private func beginCapture() throws {
+        // Sample the preference and primary playback only at the start of a turn.
+        // Preparing the keyboard must never pause another app.
+        if PlaybackPreference.load(defaults) == .pause, capture.primaryAudioPlaying {
+            if !capture.running { try capture.start(collecting: false) }
+            do {
+                try capture.requestPause()
+                diagnostics?.record(.app, .mediaPauseRequested)
+                capture.mailbox.gate(true)
+                return
+            } catch {
+                diagnostics?.record(.app, .mediaPauseUnavailable, code: (error as NSError).code)
+                // A rejected activation may still have changed the category.
+                if capture.isInterrupting || !capture.running { capture.stop() }
+            }
+        }
+        if capture.running { capture.setCollecting(true) }
+        else { try capture.start(collecting: true) }
     }
     private func beginTranscription() {
         // Read once per turn. The keyboard only needs the resulting level.
@@ -262,10 +287,8 @@ final class SessionCoordinator: ObservableObject {
         // Drain the tail before closing the sample gate; no idle samples reach the socket.
         ingest(capture.mailbox.take())
         guard state.phase == .recording else { return }
-        // Keep the iOS audio session alive, as dictation keyboards must. The
-        // closed gate discards all idle samples before conversion or networking.
-        capture.mailbox.gate(false)
-        if !wantsReady { capture.stop() }
+        // Restore playback before waiting for transcription or network recovery.
+        endCapture()
         state.commandGeneration = UUID() // Reject any queued start from this turn.
         state.phase = .finishing; state.level = 0; publish()
         guard turnPCM.count >= 4_800 else { endFailedTurn("No speech detected"); return }
@@ -381,13 +404,33 @@ final class SessionCoordinator: ObservableObject {
             }
         }
     }
+    private func endCapture() {
+        if capture.isInterrupting {
+            // Switching back to mixing alone doesn't notify the interrupted
+            // player. Release first, then re-arm with the sample gate closed.
+            capture.stop()
+            diagnostics?.record(.app, .mediaResumeRequested)
+            if wantsReady, microphonePermission(), UIApplication.shared.isProtectedDataAvailable {
+                do { try capture.start(collecting: false) }
+                catch {
+                    // The completed turn can still be transcribed.
+                    diagnostics?.record(.app, .readyRestartFailed, code: (error as NSError).code)
+                }
+            }
+            return
+        }
+        let wasDucking = capture.isDucking
+        if wantsReady { capture.setCollecting(false) }
+        else { capture.stop() }
+        if wasDucking && !capture.isDucking { diagnostics?.record(.app, .duckingEnded) }
+    }
+
     func cancel(expectedTurn: UUID? = nil) {
         guard expectedTurn == nil || expectedTurn == state.turnID else { return }
         if state.phase == .recording || state.phase == .starting { diagnostics?.record(.app, .cancelled) }
         state.commandGeneration = UUID()
         completion?.cancel(); completion = nil; transcriber.cancel()
-        capture.mailbox.gate(false)
-        if !wantsReady { capture.stop() }
+        endCapture()
         turnPCM.removeAll()
         state.turnID = nil; state.destinationID = nil; state.issue = nil
         try? store?.clearResult(); transcript = nil
@@ -423,7 +466,6 @@ final class SessionCoordinator: ObservableObject {
     // that turn, keep the sample gate closed and accept only a fresh start.
     private func endFailedTurn(_ message: String) {
         guard wantsReady, capture.running else { fail(message); return }
-        capture.mailbox.gate(false)
         turnPCM.removeAll()
         state.commandGeneration = UUID()
         state.turnID = nil; state.destinationID = nil; state.issue = message
@@ -432,7 +474,6 @@ final class SessionCoordinator: ObservableObject {
     }
 
     private func fail(_ message: String) {
-        capture.mailbox.gate(false)
         capture.stop(); wantsReady = false
         turnPCM.removeAll()
         transcriber.shutdown()
@@ -519,6 +560,13 @@ final class SessionCoordinator: ObservableObject {
         if state.phase != .finishing { state.recoveryID = nil }
         if lastLoggedPhase != state.phase {
             lastLoggedPhase = state.phase
+            if state.phase == .recording {
+                if capture.voiceProcessing { diagnostics?.record(.app, .voiceProcessingEnabled) }
+                if !capture.isInterrupting {
+                    diagnostics?.record(.app, capture.isDucking ? .duckingEnabled : .duckingUnavailable)
+                }
+                if capture.echoCancelled { diagnostics?.record(.app, .echoCancellationEnabled) }
+            }
             if let event = SessionDiagnostics.Event(rawValue: state.phase.rawValue) {
                 let starting = state.phase == .ready || state.phase == .recording
                 diagnostics?.record(.app, event, since: starting ? captureRequestedAt : nil)

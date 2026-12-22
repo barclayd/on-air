@@ -91,6 +91,7 @@ struct PhoneSetup: View {
     @ObservedObject var coordinator: SessionCoordinator
     @Environment(\.dismiss) private var dismiss
     @AppStorage(DictationPreferences.notesKey) private var notes = ""
+    @AppStorage(PlaybackPreference.key) private var playback = PlaybackPreference.pause
     @State private var key = ""
     @State private var saved = false
     @State private var status: String?
@@ -123,6 +124,19 @@ struct PhoneSetup: View {
                     Text("Stored in this iPhone’s Keychain. Only the On Air app reads it; the keyboard never receives your key. Dictation uses your OpenAI account and API billing.")
                 }
                 modelSettings
+                Section {
+                    Picker("Other audio", selection: $playback) {
+                        Text("Pause").tag(PlaybackPreference.pause)
+                        Text("Lower volume").tag(PlaybackPreference.lowerVolume)
+                    }
+                    .accessibilityIdentifier("settings.playback")
+                } footer: {
+                    if playback == .pause {
+                        Text("Pause music and videos while recording. Some apps may need you to press play afterwards.")
+                    } else {
+                        Text("Keep listening at a lower volume until recording ends.")
+                    }
+                }
                 GlowSettings()
                 Section {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → On Air")

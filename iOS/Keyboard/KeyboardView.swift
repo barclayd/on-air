@@ -10,7 +10,6 @@ final class KeyboardModel: ObservableObject {
     @Published var issue: String?
     @Published var pending = false
     @Published var uncertainDelivery = false
-    @Published var inserted = false
     @Published var needsHandoff = false
     var send: (SessionAction) -> Void = { _ in }
     var insert: () -> Void = {}
@@ -41,9 +40,9 @@ struct KeyboardView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            if model.state.microphoneAuthorized && (active || model.inserted) {
+            if model.state.microphoneAuthorized && active {
                 DictationPanel(phase: model.state.phase, level: model.state.level, startedAt: model.state.startedAt,
-                    cancel: { model.send(.cancel) }, finish: { model.send(.finish) }, inserted: model.inserted, reduceMotionOverride: reduceMotionOverride, showsCancel: false,
+                    cancel: { model.send(.cancel) }, finish: { model.send(.finish) }, reduceMotionOverride: reduceMotionOverride, showsCancel: false,
                     reconnecting: model.state.recoveryID != nil)
             } else if model.fullAccess, model.state.microphoneAuthorized, model.state.phase == .ready,
                       !model.pending, !model.needsHandoff, model.result == nil {
