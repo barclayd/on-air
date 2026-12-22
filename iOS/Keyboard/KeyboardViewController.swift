@@ -154,7 +154,7 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 if snapshot.phase == .recording || snapshot.phase == .finishing { autoListen = false; waitingForMicrophone = false }
                 if oldPhase != snapshot.phase {
-                    UIAccessibility.post(notification: .announcement, argument: snapshot.phase.label)
+                    UIAccessibility.post(notification: .announcement, argument: snapshot.issue ?? snapshot.phase.label)
                 }
                 if let pendingCommand, snapshot.acknowledgedCommand == pendingCommand.id {
                     diagnostics?.record(.keyboard, .commandAcknowledged, since: pendingCommand.createdAt)
@@ -172,7 +172,7 @@ final class KeyboardViewController: UIInputViewController {
                 model.needsHandoff = true
                 model.issue = "Return to your app after On Air starts the microphone."
             } else {
-                model.issue = "Dictation stopped. Open On Air if you need to recover your words."
+                model.issue = "Dictation stopped. Open On Air to reconnect."
             }
         }
         if let destinationID = insertion.leaseID, Date().timeIntervalSince(lastLease) >= 0.20,
@@ -205,7 +205,7 @@ final class KeyboardViewController: UIInputViewController {
             model.inserted = false
             advanceToNextInputMode(); return
         }
-        if !model.pending, model.result == nil, model.state.phase == .failed, !model.state.canRetry,
+        if !model.pending, model.result == nil, model.state.phase == .failed,
            autoListen || waitingForMicrophone {
             // One handoff for a failed start; never reopen after Done or retry in a loop.
             autoListen = false; waitingForMicrophone = false; model.needsHandoff = true
@@ -242,8 +242,7 @@ final class KeyboardViewController: UIInputViewController {
     private func send(_ action: SessionAction) {
         guard pendingCommand?.action != action else { return }
         guard hasFullAccess else { model.issue = "Enable Allow Full Access in Settings for dictation."; return }
-        guard let store, let state = store.snapshot(), state.isLive() || (action == .start && state.phase == .off) ||
-                (action == .retry && state.phase == .failed && state.canRetry) else {
+        guard let store, let state = store.snapshot(), state.isLive() || (action == .start && state.phase == .off) else {
             model.issue = "Open On Air to prepare your microphone, then return here."; return
         }
         if action == .start, !state.microphoneAuthorized || (state.phase != .ready && state.phase != .off) {

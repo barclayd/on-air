@@ -1,6 +1,83 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testModelsSwitchBetweenTurnsAndReplayOnlyCompletedRecordings() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-models"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Astra, file and live dictation shared one session"].waitForExistence(timeout: 20))
+    }
+
+    @MainActor func testDictationSettingsRememberAstraThinkingAndLiveDelay() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        let model = app.descendants(matching: .any)["settings.model"].firstMatch
+        let thinking = app.descendants(matching: .any)["settings.extra-thinking"].firstMatch
+        let delay = app.descendants(matching: .any)["settings.live-delay"].firstMatch
+        func toggleThinking() {
+            // SwiftUI exposes the entire row as the switch. Tap the trailing control.
+            thinking.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        func openSetup() {
+            app.launch()
+            XCTAssertTrue(app.buttons["Setup"].waitForExistence(timeout: 10))
+            app.buttons["Setup"].tap()
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+        }
+        openSetup()
+        XCTAssertTrue(model.label.contains("GPT-6.3 Astra"))
+        XCTAssertEqual(thinking.value as? String, "1")
+        toggleThinking()
+        XCTAssertEqual(thinking.value as? String, "0")
+        model.tap()
+        app.buttons["GPT Live Transcribe"].tap()
+        XCTAssertTrue(delay.waitForExistence(timeout: 3))
+        XCTAssertFalse(thinking.exists)
+        delay.tap()
+        app.buttons["Extra high"].tap()
+        XCTAssertTrue(delay.label.contains("Extra high"))
+        model.tap()
+        app.buttons["GPT Transcribe"].tap()
+        XCTAssertFalse(delay.exists)
+        XCTAssertFalse(thinking.exists)
+        app.terminate()
+        openSetup()
+        XCTAssertTrue(model.label.contains("GPT Transcribe"))
+        model.tap()
+        app.buttons["GPT Live Transcribe"].tap()
+        XCTAssertTrue(delay.label.contains("Extra high"))
+        delay.tap()
+        app.buttons["Low"].tap()
+        model.tap()
+        app.buttons["GPT-6.3 Astra"].tap()
+        XCTAssertEqual(thinking.value as? String, "0")
+        toggleThinking()
+        XCTAssertEqual(thinking.value as? String, "1")
+    }
+
+    @MainActor func testGlowSensitivityPersistsAcrossLaunches() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        func openSlider() -> XCUIElement {
+            app.launch()
+            app.buttons["Setup"].tap()
+            let slider = app.sliders["settings.glow"]
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            if !slider.isHittable { app.swipeUp() }
+            return slider
+        }
+        let slider = openSlider()
+        // XCTest drags the thumb in screen coordinates. Check the exact
+        // snapped value across launches, including a stored zero.
+        let initial = slider.normalizedSliderPosition
+        let target: CGFloat = initial > 0.5 ? 0 : 1
+        slider.adjust(toNormalizedSliderPosition: target)
+        let selected = slider.normalizedSliderPosition
+        XCTAssertEqual(selected, target, accuracy: 0.001)
+        app.terminate()
+        let saved = openSlider()
+        XCTAssertEqual(saved.normalizedSliderPosition, selected, accuracy: 0.001)
+        saved.adjust(toNormalizedSliderPosition: initial)
+    }
+
     @MainActor func testKeyboardHandoffDoesNotPromptForMicrophoneAccess() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
         app.resetAuthorizationStatus(for: .microphone)
@@ -18,11 +95,24 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Network retries bounded and destination checked"].waitForExistence(timeout: 35))
     }
 
-    @MainActor func testStoppedEngineRecoversAndRetainsRecordedAudioForRetry() {
+    @MainActor func testStoppedEngineRecoversWithFreshAudio() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-engine-loss"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Stopped engine recovered and audio retried"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Stopped engine recovered with fresh audio"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testRecordAgainStartsListeningAfterNoSpeech() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--empty-turn", "--compact-voice-panel"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["No speech detected"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Retry transcription"].exists)
+        XCTAssertFalse(app.staticTexts["Dictation paused"].exists)
+        XCTAssertTrue(app.buttons["Record again"].isHittable)
+        app.buttons["Record again"].tap()
+        XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Finish dictation"].isHittable)
     }
 
     @MainActor func testCompactKeyboardKeepsDoneInsidePanel() {

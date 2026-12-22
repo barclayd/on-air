@@ -7,6 +7,7 @@ import UIKit
 import OSLog
 import OnAirCore
 import OnAirSession
+import OnAirVisuals
 
 /// One owner for UI, keyboard commands and headless system intents. All state
 /// transitions run on this actor; an old completion can never mutate a new turn.
@@ -25,7 +26,10 @@ final class SessionCoordinator: ObservableObject {
     private var finishingAt: Date?
     private var commandToken: Int32?
     private var lastDrain = Date.distantPast
-    private let transcriber: any Transcribing
+    @Published private(set) var mode: DictationMode
+    private let defaults: UserDefaults
+    private let makeTranscriber: (DictationMode) -> any Transcribing
+    private var transcriber: any Transcribing
     private let validateKey: () throws -> Void
     private let microphonePermission: () -> Bool
     private let systemIntegration: Bool
@@ -37,8 +41,8 @@ final class SessionCoordinator: ObservableObject {
     private var activityTail: Task<Void, Never>?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var finalisationID = UUID()
-    private var retryPCM = Data()
-    private var retryUntil: Date?
+    private var glow = VoiceGlow()
+    private var turnPCM = Data()
     private var captureRequestedAt: Date?
     private var wantsReady = false
     private var seenCommands = Set<UUID>()
@@ -49,15 +53,25 @@ final class SessionCoordinator: ObservableObject {
 
     private convenience init() {
         self.init(store: try? SessionStore.appGroup(), capture: AudioCapture(),
-            transcriber: OpenAITranscriber(key: IPhoneKeychain.load, notes: {
-                UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? ""
-            }), validateKey: { _ = try IPhoneKeychain.load() })
+            makeTranscriber: { mode in
+                OpenAITranscriber(key: IPhoneKeychain.load, model: mode.configuration, notes: {
+                    UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? ""
+                })
+            }, validateKey: { _ = try IPhoneKeychain.load() })
     }
-    init(store: SessionStore?, capture: any AudioCapturing, transcriber: any Transcribing,
+
+    init(store: SessionStore?, capture: any AudioCapturing, defaults: UserDefaults = .standard,
+         defaultMode: DictationMode = .astraThinking,
+         makeTranscriber: @escaping (DictationMode) -> any Transcribing,
          validateKey: @escaping () throws -> Void,
          microphonePermission: @escaping () -> Bool = { AVAudioApplication.shared.recordPermission == .granted },
          systemIntegration: Bool = true) {
-        self.store = store; self.capture = capture; self.transcriber = transcriber
+        // Registration supplies the iPhone default without overwriting a saved choice.
+        defaults.register(defaults: [DictationMode.preference: defaultMode.rawValue])
+        let mode = DictationMode.load(defaults)
+        self.mode = mode; self.defaults = defaults
+        self.makeTranscriber = makeTranscriber; self.transcriber = makeTranscriber(mode)
+        self.store = store; self.capture = capture
         diagnostics = store.map(SessionDiagnostics.init)
         diagnostics?.record(.app, .launched)
         self.validateKey = validateKey; self.microphonePermission = microphonePermission
@@ -108,6 +122,22 @@ final class SessionCoordinator: ObservableObject {
         loop?.cancel()
     }
 
+    var canSelectMode: Bool {
+        [.off, .ready, .failed].contains(state.phase)
+    }
+
+    func selectModel(_ model: DictationModel) {
+        selectMode(.preferred(model, in: defaults))
+    }
+
+    func selectMode(_ next: DictationMode) {
+        guard canSelectMode, mode != next else { return }
+        transcriber.shutdown()
+        transcriber = makeTranscriber(next)
+        next.save(in: defaults)
+        mode = next
+    }
+
     /// Permission is requested in the foreground setup flow, independently of API credentials.
     func prepareMicrophone() async {
         // A URL can arrive before the receiving scene becomes active. Never ask
@@ -143,7 +173,7 @@ final class SessionCoordinator: ObservableObject {
     }
 
     func activateReady() async {
-        guard state.phase == .off || state.phase == .failed, !state.canRetry else { return }
+        guard state.phase == .off || state.phase == .failed else { return }
         guard !systemIntegration || UIApplication.shared.applicationState == .active else { return }
         await start(readyOnly: true, requiresActivity: false)
     }
@@ -165,8 +195,8 @@ final class SessionCoordinator: ObservableObject {
         do { try validateKey() } catch { fail("Add and verify your OpenAI key in Setup"); return }
         if let destinationID, store?.keyboardPresence()?.permits(destinationID) != true { return }
         state.sessionID = UUID(); seenCommands.removeAll(); state.turnID = nil; state.destinationID = destinationID
-        state.phase = .starting; state.issue = nil; state.canRetry = false
-        retryPCM.removeAll(); retryUntil = nil
+        state.phase = .starting; state.issue = nil
+        turnPCM.removeAll()
         wantsReady = readyOnly || destinationID != nil
         publish()
         do { try ensureActivity(required: requiresActivity) }
@@ -201,7 +231,7 @@ final class SessionCoordinator: ObservableObject {
             if !readyOnly {
                 state.turnID = UUID(); state.destinationID = destinationID
                 try store?.clearResult(); transcript = nil
-                transcriber.begin()
+                beginTranscription()
             }
             publish()
         } catch { fail("Could not prepare dictation. Try again.") }
@@ -212,13 +242,19 @@ final class SessionCoordinator: ObservableObject {
         guard microphonePermission() else { refreshMicrophonePermission(); return }
         do { try validateKey() } catch { fail("Add and verify your OpenAI key in Setup"); return }
         if let destinationID, store?.keyboardPresence()?.permits(destinationID) != true { return }
-        retryPCM.removeAll(); retryUntil = nil
+        turnPCM.removeAll()
         state.turnID = UUID(); state.destinationID = destinationID
-        state.phase = .starting; state.issue = nil; state.canRetry = false
+        state.phase = .starting; state.issue = nil
         state.startedAt = nil; state.audioAt = nil; captureRequestedAt = Date()
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
-        transcriber.begin(); capture.mailbox.gate(true); publish()
+        beginTranscription()
+        capture.mailbox.gate(true); publish()
+    }
+    private func beginTranscription() {
+        // Read once per turn. The keyboard only needs the resulting level.
+        glow = VoiceGlow(sensitivity: defaults.object(forKey: VoiceGlow.preference) as? Double)
+        if mode.isLive { transcriber.begin() }
     }
     func finish(expectedTurn: UUID? = nil) {
         guard state.phase == .recording, let turnID = state.turnID,
@@ -232,15 +268,8 @@ final class SessionCoordinator: ObservableObject {
         if !wantsReady { capture.stop() }
         state.commandGeneration = UUID() // Reject any queued start from this turn.
         state.phase = .finishing; state.level = 0; publish()
-        guard retryPCM.count >= 4_800 else { fail("No speech captured — try a longer dictation"); return }
-        finalise(turnID: turnID, retry: false)
-    }
-    func retry() {
-        guard state.phase == .failed, state.canRetry, let turnID = state.turnID,
-              let retryUntil, retryUntil > Date(), !retryPCM.isEmpty else { return }
-        diagnostics?.record(.app, .retry)
-        state.phase = .finishing; state.issue = nil; state.canRetry = false; publish()
-        finalise(turnID: turnID, retry: true)
+        guard turnPCM.count >= 4_800 else { endFailedTurn("No speech detected"); return }
+        finalise(turnID: turnID)
     }
     // Keep all retries on this turn and in memory. Old completions must never
     // authorise a new request or interfere with a subsequent recording.
@@ -259,12 +288,13 @@ final class SessionCoordinator: ObservableObject {
         for attempt in 0...2 {
             try Task.checkCancellation()
             do {
-                if attempt == 0 { return try await transcriber.finish() }
-                return try await transcriber.retry(retryPCM)
+                if attempt == 0, mode.isLive { return try await transcriber.finish() }
+                // Astra and GPT Transcribe use the complete recording even on the first attempt.
+                return try await transcriber.retry(turnPCM)
             } catch let error as TranscriptionError {
                 try Task.checkCancellation()
                 guard attempt < 2, state.phase == .finishing, state.turnID == turn,
-                      finalisationID == generation, !retryPCM.isEmpty else { throw error }
+                      finalisationID == generation, !turnPCM.isEmpty else { throw error }
                 switch error {
                 case .connection, .timeout, .rejected("408"), .rejected("502"),
                      .rejected("503"), .rejected("504"): break
@@ -299,7 +329,7 @@ final class SessionCoordinator: ObservableObject {
         throw TranscriptionError.connection
     }
 
-    private func finalise(turnID: UUID, retry: Bool) {
+    private func finalise(turnID: UUID) {
         finishingAt = Date()
         let sessionID = state.sessionID
         finalisationID = UUID()
@@ -316,8 +346,7 @@ final class SessionCoordinator: ObservableObject {
         completion = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await (retry ? self.transcriber.retry(self.retryPCM)
-                    : self.finishWithRecovery(turn: turnID, generation: finalisationID))
+                let result = try await self.finishWithRecovery(turn: turnID, generation: finalisationID)
                 guard !Task.isCancelled, self.finalisationID == finalisationID,
                       self.state.sessionID == sessionID, self.state.turnID == turnID,
                       self.state.phase == .finishing, UIApplication.shared.isProtectedDataAvailable else { return }
@@ -339,8 +368,8 @@ final class SessionCoordinator: ObservableObject {
                     }
                 }
                 self.diagnostics?.record(.app, .resultSaved, since: self.finishingAt)
-                self.transcript = record; self.retryPCM.removeAll(); self.retryUntil = nil
-                self.state.canRetry = false; self.state.issue = nil
+                self.transcript = record; self.turnPCM.removeAll()
+                self.state.issue = nil
                 self.returnToReadyOrOff(); self.endBackgroundTask()
             } catch {
                 guard !Task.isCancelled, self.finalisationID == finalisationID,
@@ -348,9 +377,7 @@ final class SessionCoordinator: ObservableObject {
                       self.state.phase == .finishing else { return }
                 self.diagnostics?.record(.app, error is SessionStore.StoreError ? .storageFailure : .transcriptionFailed,
                                          since: self.finishingAt, code: (error as NSError).code)
-                self.retryUntil = Date().addingTimeInterval(300)
-                self.fail((error as? TranscriptionError)?.localizedDescription ?? "Could not save the transcript — try again", retainAudio: true)
-                self.endBackgroundTask()
+                self.endFailedTurn((error as? TranscriptionError)?.localizedDescription ?? "Couldn’t save the transcript")
             }
         }
     }
@@ -361,8 +388,8 @@ final class SessionCoordinator: ObservableObject {
         completion?.cancel(); completion = nil; transcriber.cancel()
         capture.mailbox.gate(false)
         if !wantsReady { capture.stop() }
-        retryPCM.removeAll(); retryUntil = nil
-        state.turnID = nil; state.destinationID = nil; state.canRetry = false; state.issue = nil
+        turnPCM.removeAll()
+        state.turnID = nil; state.destinationID = nil; state.issue = nil
         try? store?.clearResult(); transcript = nil
         returnToReadyOrOff(); endBackgroundTask()
     }
@@ -392,13 +419,24 @@ final class SessionCoordinator: ObservableObject {
         }
         publish()
     }
-    private func fail(_ message: String, retainAudio: Bool = false) {
+    // A finished recording can fail while the microphone is healthy. End
+    // that turn, keep the sample gate closed and accept only a fresh start.
+    private func endFailedTurn(_ message: String) {
+        guard wantsReady, capture.running else { fail(message); return }
         capture.mailbox.gate(false)
-        if !retainAudio || !wantsReady || !capture.running { capture.stop(); wantsReady = false }
+        turnPCM.removeAll()
+        state.commandGeneration = UUID()
+        state.turnID = nil; state.destinationID = nil; state.issue = message
+        returnToReadyOrOff()
+        endBackgroundTask()
+    }
+
+    private func fail(_ message: String) {
+        capture.mailbox.gate(false)
+        capture.stop(); wantsReady = false
+        turnPCM.removeAll()
         transcriber.shutdown()
         state.phase = .failed; state.issue = message; state.level = 0
-        state.canRetry = retainAudio && !retryPCM.isEmpty
-        if !state.canRetry { retryPCM.removeAll(); retryUntil = nil }
         publish(); endBackgroundTask()
     }
     private func ingest(_ batch: AudioMailbox.Batch) {
@@ -410,17 +448,15 @@ final class SessionCoordinator: ObservableObject {
         }
         guard state.turnID != nil else { return }
         if !batch.pcm.isEmpty {
-            guard retryPCM.count + batch.pcm.count <= 14_400_000 else { finish(); return }
-            retryPCM.append(batch.pcm); transcriber.append(batch.pcm); state.level = batch.level
+            guard turnPCM.count + batch.pcm.count <= 14_400_000 else { finish(); return }
+            turnPCM.append(batch.pcm)
+            if mode.isLive { transcriber.append(batch.pcm) }
+            state.level = glow.level(decibels: batch.peakDecibels)
         }
     }
     private func lostAudio(_ reason: SessionDiagnostics.Event) {
         diagnostics?.record(.app, reason, since: state.audioAt ?? captureRequestedAt)
-        let recoverable = state.phase == .recording && !retryPCM.isEmpty
-        wantsReady = false
-        if recoverable { retryUntil = Date().addingTimeInterval(300) }
-        fail(recoverable ? "Microphone stopped. Retry to transcribe the audio captured so far."
-             : "Microphone disconnected. Open On Air to reconnect.", retainAudio: recoverable)
+        fail("Microphone disconnected. Open On Air to reconnect.")
     }
 
     private func tick() {
@@ -448,12 +484,6 @@ final class SessionCoordinator: ObservableObject {
             }
         }
         if state.phase == .recording, now.timeIntervalSince(state.startedAt ?? now) >= 300 { finish() }
-        if let retryUntil, retryUntil <= now {
-            retryPCM.removeAll(); self.retryUntil = nil; state.canRetry = false
-            if state.phase == .failed, wantsReady, capture.running {
-                state.issue = nil; returnToReadyOrOff()
-            } else { publish() }
-        }
         if now.timeIntervalSince(lastDrain) >= 0.25 { drainCommands(now: now) }
         // Publish samples at the capture tick only while speech is being metered.
         let interval = state.phase == .ready ? 0.5 : (state.phase == .recording ? 0.05 : 0.1)
@@ -482,7 +512,6 @@ final class SessionCoordinator: ObservableObject {
             case .finish: finish(expectedTurn: command.turnID)
             case .cancel: cancel(expectedTurn: command.turnID)
             case .turnOff: turnOff()
-            case .retry: retry()
             }
         }
     }
@@ -503,7 +532,7 @@ final class SessionCoordinator: ObservableObject {
         } catch {
             diagnostics?.record(.app, .storageFailure, code: (error as NSError).code)
             // An extension must never act on an unpublishable recording state.
-            capture.stop(); transcriber.shutdown(); wantsReady = false
+            capture.stop(); transcriber.shutdown(); wantsReady = false; turnPCM.removeAll()
             state.phase = .failed; state.issue = "Shared keyboard connection unavailable"
             syncActivity()
         }

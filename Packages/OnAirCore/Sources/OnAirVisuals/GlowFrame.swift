@@ -91,12 +91,19 @@ public struct RecordingTexture {
 }
 
 public struct LevelEnvelope {
-    public init() {}
+    private let attack: Double
+    private let release: Double
+
+    public init(attack: Double = 0.075, release: Double = 0.19) {
+        self.attack = max(0.001, attack)
+        self.release = max(0.001, release)
+    }
+
     private var origin = 0.0
     private var target = 0.0
     private var changedAt = 0.0
     private var accumulated = 0.0
-    private var response: Double { target > origin ? 0.075 : 0.19 }
+    private var response: Double { target > origin ? attack : release }
 
     public func value(at time: Double) -> Double {
         return target + (origin - target) * exp(-max(0, time - changedAt) / response)

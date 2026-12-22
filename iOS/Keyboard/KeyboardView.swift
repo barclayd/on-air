@@ -45,6 +45,16 @@ struct KeyboardView: View {
                 DictationPanel(phase: model.state.phase, level: model.state.level, startedAt: model.state.startedAt,
                     cancel: { model.send(.cancel) }, finish: { model.send(.finish) }, inserted: model.inserted, reduceMotionOverride: reduceMotionOverride, showsCancel: false,
                     reconnecting: model.state.recoveryID != nil)
+            } else if model.fullAccess, model.state.microphoneAuthorized, model.state.phase == .ready,
+                      !model.pending, !model.needsHandoff, model.result == nil {
+                VStack(spacing: 16) {
+                    Text(model.issue ?? model.state.issue ?? "Ready for dictation")
+                        .font(.headline).multilineTextAlignment(.center)
+                    Button { model.send(.start) } label: {
+                        Label(model.state.issue == nil ? "Start recording" : "Record again", systemImage: "mic.fill")
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                }.padding(16)
             } else {
                 VStack(spacing: 14) {
                     Spacer(minLength: 0)
@@ -55,9 +65,7 @@ struct KeyboardView: View {
                         if !model.fullAccess { Button("Open Settings", action: model.settings) }
                         else if model.result != nil {
                             Button(model.uncertainDelivery ? "Insert again if missing" : "Insert transcript", action: model.insert)
-                        } else if model.state.canRetry {
-                            Button("Retry transcription") { model.send(.retry) }
-                        } else if model.needsHandoff {
+                        } else if model.needsHandoff || model.state.phase == .failed {
                             Link("Open On Air", destination: URL(string: "onair://keyboard")!)
                         }
                     }
@@ -65,6 +73,7 @@ struct KeyboardView: View {
                 }.padding(20).frame(maxWidth: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground))
         .onChange(of: model.needsHandoff) { _, needed in
             if needed && model.fullAccess && model.state.microphoneAuthorized && model.state.phase == .off {

@@ -164,9 +164,8 @@ struct SessionTests {
         let expired = state.keyboardPresentation(at: now.addingTimeInterval(3))
         #expect(expired.microphoneAuthorized)
         #expect(expired.phase == .failed)
-        #expect(!expired.canRetry)
         #expect(expired.issue?.contains("reconnect") == true)
-        state.phase = .failed; state.issue = "Microphone in use"; state.canRetry = true
+        state.phase = .failed; state.issue = "Microphone in use"
         #expect(state.keyboardPresentation(at: now.addingTimeInterval(30)) == state)
         state.phase = .off
         #expect(state.keyboardPresentation(at: now.addingTimeInterval(30)) == state)

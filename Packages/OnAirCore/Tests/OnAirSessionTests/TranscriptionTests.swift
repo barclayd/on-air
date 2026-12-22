@@ -3,6 +3,33 @@ import Testing
 @testable import OnAirCore
 
 struct TranscriptionTests {
+    @Test func modelChoicesSurviveSwitchesAndRespectTheDeviceDefault() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(DictationMode.load(defaults) == .low)
+        defaults.register(defaults: [DictationMode.preference: DictationMode.astraThinking.rawValue])
+        #expect(DictationMode.load(defaults) == .astraThinking)
+        DictationMode.xhigh.save(in: defaults)
+        #expect(DictationMode.preferred(.astra, in: defaults) == .astraThinking)
+        DictationMode.astra.save(in: defaults)
+        DictationMode.file.save(in: defaults)
+        #expect(DictationMode.load(defaults) == .file)
+        #expect(DictationMode.preferred(.live, in: defaults) == .xhigh)
+        #expect(DictationMode.preferred(.astra, in: defaults) == .astra)
+    }
+
+    @Test(arguments: DictationMode.allCases)
+    func modelConfigurationMatchesSelection(_ mode: DictationMode) {
+        switch mode.configuration {
+        case .live(let delay):
+            #expect(mode.model == .live)
+            #expect(mode.rawValue == delay.rawValue)
+        case .transcribe: #expect(mode == .file)
+        case .astra(let extraThinking): #expect(mode == (extraThinking ? .astraThinking : .astra))
+        }
+    }
+
     @Test(arguments: [false, true])
     func astraPreservesRecordingAndContext(extraThinking: Bool) throws {
         let pcm = Data(0..<64)
@@ -44,9 +71,8 @@ struct TranscriptionTests {
         configuration.protocolClasses = [FixtureAPI.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        for (model, expected) in [(OpenAITranscriber.Model.astra(extraThinking: false), "Astra"),
-                                  (.astra(extraThinking: true), "Astra"), (.transcribe, "Transcribe")] {
-            let client = OpenAITranscriber(key: { "fixture" }, session: session, model: model)
+        for (mode, expected) in [(DictationMode.astra, "Astra"), (.astraThinking, "Astra"), (.file, "Transcribe")] {
+            let client = OpenAITranscriber(key: { "fixture" }, session: session, model: mode.configuration)
             defer { client.shutdown() }
             try await client.verifyConnection()
             let transcript = try await client.retry(Data(0..<32))

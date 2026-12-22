@@ -27,13 +27,38 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    or close On Air to release the microphone; interruptions and route changes
    release it as well.
 
+## Choosing a model
+
+Open **On Air → Setup → Dictation**. On iPhone, a fresh install or upgrade
+from build 13 starts with **GPT-6.3 Astra** and **Extra thinking** on. Astra
+transcribes the recording after Done. Extra thinking uses high reasoning
+effort and can increase waiting time and API cost. Turning it off uses low
+effort. The Mac default stays the same.
+
+**GPT Live Transcribe** streams as you speak and offers Low, Medium, High
+and Extra high delay. **GPT Transcribe** uses the complete recording. On Air
+remembers the selected model, Live delay and Astra switch on this device.
+The keyboard, Shortcuts and Control Centre all use this choice. Change it
+between dictations. If the key lacks access to a model, choose another in
+Setup before recording again.
+
+## Tuning the red light
+
+In **On Air → Setup → Glow sensitivity**, try the 70% default, then change
+the percentage in 5% steps. The preview uses simulated speech. The next
+dictation uses your saved setting in the keyboard and app, including when
+the microphone is already ready. Speak softly, emphasise a few words, then
+pause. The light should rise and brighten on speech and settle in the gaps.
+Only the visuals change. Reduce Motion keeps the glow still.
+
 ## Brief connection losses
 
-On Air keeps the current turn in memory while it streams. If the connection
+On Air keeps the current turn in memory while you speak. If the connection
 drops, keep speaking and tap Done as usual. On a connection error, timeout or
 HTTP 408, 502, 503 or 504, the keyboard shows **Reconnecting…** and can make up
-to two sequential requests using the complete recording. These use the same
-OpenAI file transcription route as Retry transcription and may use API credit.
+to two additional requests using the complete recording. Astra keeps the same
+Extra thinking setting. Both Transcribe models use GPT Transcribe for replay.
+Each request may use API credit.
 A lost response does not prove the server did not process a request.
 
 The delays are one and three seconds. If iOS reports no network route, each
@@ -43,19 +68,19 @@ the keyboard or changing fields prevents further automatic requests. Direct
 app dictation requires the app to be active. Cancellation and locking discard
 the turn. A completed result still passes the normal insertion checks.
 
-There is no on-disk audio queue. If the connection stays down, use **Retry
-transcription** while the app still holds the recording (up to five minutes).
-A manual retry is a single request. Unavailable credentials, rate limits,
-empty audio and local storage errors do not trigger automatic replay.
+Once a dictation ends, On Air discards its audio. If there is no speech or
+the automatic attempts fail, tap **Record again** to start a new recording.
+Switching away and selecting On Air again also starts fresh with a ready
+microphone. Neither action resubmits the previous recording. Unavailable
+credentials, rate limits, empty audio and storage errors never trigger replay.
 
-## Troubleshooting the 1.3.2 beta
+## Troubleshooting the beta
 
 The **Allow microphone access** button in On Air is the only way the app
 requests microphone consent. Returning from the keyboard does not trigger the
 permission dialog. Full Access is a separate iOS keyboard setting. If the
-microphone stops unexpectedly, open On Air. **Retry transcription** uses the
-audio already captured when available. **Try microphone again** restarts the
-session when no audio could be saved.
+microphone stops unexpectedly, open On Air to reconnect it, then return
+to your message and select the keyboard again.
 
 After a stall or crash, reopen On Air and choose **Setup → Dictation
 diagnostics → Share report**. Review the report before sharing and include a
@@ -100,7 +125,7 @@ handoff and iOS's native return control; no private app-launch or auto-return AP
 is used. An established session has no handoff expiry and is reused after Done,
 keyboard changes and locking. Background resumption, routes, battery impact and
 cross-app insertion still need physical-device checks. Active dictations and
-private result/retry retention keep their existing bounds.
+completed transcript delivery are each limited to five minutes.
 
 The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
@@ -124,7 +149,9 @@ Set `IOS_SIMULATOR_UDID` to use a specific simulator; otherwise the script creat
 or reuses its isolated `On Air CI` simulator. The CI job runs these same checks.
 `OnAirInputFixture` is a separate simulator presentation/input fixture: its
 recording levels are synthetic, and it never uses the microphone or OpenAI.
-It is not embedded in the iPhone app or its archive.
+It is not embedded in the iPhone app or its archive. Launch the fixture with
+`--preview-keyboard-session` to compare 15%, 70% and 100% sensitivity using
+the same simulated speech pattern over three dictations.
 
 The portable package includes transcription, formatting, rendering and session
 contracts. Mac targets import it; standalone compiler checks compile the same
@@ -153,7 +180,12 @@ scheduling, a real audio route, a live API request or a third-party host.
 Add `--drop-connection` to `--host-keyboard` to simulate a live disconnect,
 a timeout on the first file request and recovery on the second. Confirm one
 insertion and a return to typing. Change the field during Reconnecting and
-verify that the keyboard offers manual retry instead of sending again.
+verify that the keyboard stops automatic recovery and offers **Record again**.
+
+Launch the host with `--host-keyboard --empty-turns` to simulate two recordings
+with no speech detected. Choose On Air, tap Done, then **Record again**. After
+the second Done, switch away and select On Air again. Both paths must start a
+fresh turn and only the third recording should insert text.
 
 On a clean simulator, open a built-in Messages sample conversation and focus
 the composer. Launch the fixture with both `--host-keyboard --test-other-host`
@@ -197,6 +229,6 @@ an upload alone does not establish internal tester access.
 
 Completed text uses a protected, backup-excluded App Group file for delivery.
 It expires after five minutes and is deleted when consumed or on the next
-execution after expiry. Raw audio is never written to disk. Failed audio is
-retained only in memory for up to five minutes for retry. Ordinary
+execution after expiry. Raw audio is never written to disk. Audio is released
+after completion, cancellation or terminal failure. Ordinary
 typed text and surrounding field content are not sent to the app or OpenAI.

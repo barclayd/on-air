@@ -2,6 +2,7 @@ import AVFAudio
 import SwiftUI
 import OnAirCore
 import OnAirSession
+import OnAirVisuals
 
 struct PhoneHome: View {
     @ObservedObject var coordinator: SessionCoordinator
@@ -41,9 +42,13 @@ struct PhoneHome: View {
                 if let issue = coordinator.state.issue {
                     Section {
                         Text(issue).foregroundStyle(.secondary)
-                        if coordinator.state.canRetry { Button("Retry transcription") { coordinator.retry() } }
-                        else if coordinator.microphoneGranted && hasKey && coordinator.state.phase == .failed {
-                            Button("Try microphone again") { Task { await coordinator.activateReady() } }
+                        if coordinator.microphoneGranted && hasKey && !practiceFocused {
+                            if coordinator.state.phase == .ready ||
+                                (coordinator.state.phase == .failed && coordinator.state.turnID != nil && coordinator.state.destinationID == nil) {
+                                Button("Record again", systemImage: "mic.fill") { Task { await coordinator.startDictation() } }
+                            } else if coordinator.state.phase == .failed {
+                                Button("Reconnect microphone") { Task { await coordinator.activateReady() } }
+                            }
                         }
                     }
                 }
@@ -117,6 +122,8 @@ struct PhoneSetup: View {
                 } header: { Text("1 · Your OpenAI key") } footer: {
                     Text("Stored in this iPhone’s Keychain. Only the On Air app reads it; the keyboard never receives your key. Dictation uses your OpenAI account and API billing.")
                 }
+                modelSettings
+                GlowSettings()
                 Section {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → On Air")
                     Text("Then select On Air and enable Allow Full Access.")
@@ -142,7 +149,7 @@ struct PhoneSetup: View {
                     Text("Review recent timings and errors on this iPhone. Sharing is optional. Audio, dictated and typed text, and credentials are excluded.")
                 }
                 Section("Privacy") {
-                    Text("To avoid opening On Air for every dictation, iOS microphone access stays active in the background. The microphone indicator remains visible. Idle audio is discarded immediately; only active dictations are sent directly to OpenAI. Dismiss On Air’s Live Activity or close On Air to release the microphone. Failed audio stays only in memory for up to five minutes so you can retry. Completed text is briefly saved in a protected, backup-excluded shared file for keyboard delivery; it expires after five minutes and is deleted when consumed or when the app next runs after expiry. No audio files or dictation history are saved. No analytics are collected.")
+                    Text("To avoid opening On Air for every dictation, iOS microphone access stays active in the background. The microphone indicator remains visible. Idle audio is discarded immediately; only active dictations are sent directly to OpenAI. Dismiss On Air’s Live Activity or close On Air to release the microphone. On brief connection failures, On Air can make up to two more requests while you stay in place. Audio is discarded when the dictation ends. Completed text is briefly saved in a protected, backup-excluded shared file for keyboard delivery; it expires after five minutes and is deleted when consumed or when the app next runs after expiry. No audio files or dictation history are saved. No analytics are collected.")
                     Link("OpenAI data controls", destination: URL(string: "https://platform.openai.com/docs/guides/your-data")!)
                 }
             }.navigationTitle("Set up On Air").navigationBarTitleDisplayMode(.inline)
@@ -151,13 +158,49 @@ struct PhoneSetup: View {
                 .onDisappear { verificationID = UUID(); verification?.cancel(); key = "" }
         }
     }
+    private var modelSettings: some View {
+        Section {
+            Picker("Model", selection: Binding(
+                get: { coordinator.mode.model }, set: { coordinator.selectModel($0) }
+            )) {
+                ForEach(DictationModel.allCases) { model in Text(model.rawValue).tag(model) }
+            }
+            .accessibilityIdentifier("settings.model")
+            switch coordinator.mode.model {
+            case .astra:
+                Toggle("Extra thinking", isOn: Binding(
+                    get: { coordinator.mode == .astraThinking },
+                    set: { coordinator.selectMode($0 ? .astraThinking : .astra) }
+                ))
+                .accessibilityIdentifier("settings.extra-thinking")
+            case .live:
+                Picker("Live delay", selection: Binding(
+                    get: { coordinator.mode }, set: { coordinator.selectMode($0) }
+                )) {
+                    ForEach(DictationMode.delays) { delay in Text(delay.delayLabel).tag(delay) }
+                }
+                .accessibilityIdentifier("settings.live-delay")
+            case .file: EmptyView()
+            }
+        } header: {
+            Text("Dictation")
+        } footer: {
+            switch coordinator.mode.model {
+            case .astra: Text("Astra transcribes after you tap Done. Extra thinking takes longer and may use more API credit.")
+            case .live: Text("Transcribes as you speak. A longer delay gives the model more context.")
+            case .file: Text("Transcribes the full recording after you tap Done.")
+            }
+        }
+        .disabled(verifying || !coordinator.canSelectMode)
+    }
+
     private func verify() {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.hasPrefix("sk-") else { status = "Enter an OpenAI API key"; return }
         coordinator.turnOff()
         verification?.cancel(); let id = UUID(); verificationID = id; verifying = true; status = nil
         verification = Task {
-            let client = OpenAITranscriber(key: { value })
+            let client = OpenAITranscriber(key: { value }, model: coordinator.mode.configuration)
             defer { client.shutdown(); if verificationID == id { verifying = false } }
             do {
                 try await client.verifyConnection()
@@ -168,6 +211,54 @@ struct PhoneSetup: View {
                 guard !Task.isCancelled, verificationID == id else { return }
                 status = (error as? TranscriptionError)?.localizedDescription ?? "Could not save the key. Try again."
             }
+        }
+    }
+}
+
+private struct GlowSettings: View {
+    @AppStorage(VoiceGlow.preference) private var sensitivity = VoiceGlow.defaultSensitivity
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var origin = Date()
+
+    var body: some View {
+        Section {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("Glow sensitivity")
+                    Spacer()
+                    Text(sensitivity, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+                .accessibilityHidden(true)
+                Slider(value: $sensitivity, in: 0...1, step: 0.05)
+                    .tint(.red)
+                    .accessibilityLabel("Glow sensitivity")
+                    .accessibilityIdentifier("settings.glow")
+                HStack {
+                    Text("Subtle")
+                    Spacer()
+                    Text("Strong")
+                }
+                .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+            .padding(.bottom, 20)
+            .listRowBackground(
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reducedMotion)) { timeline in
+                    let time = timeline.date.timeIntervalSince(origin)
+                    // A repeating phrase with a pause. Never enable a microphone for Setup.
+                    let phrase = max(0, sin(time * 1.65))
+                    let syllables = 0.8 + 0.2 * sin(time * 13)
+                    let level = VoiceGlow(sensitivity: sensitivity).level(decibels: -56 + 47 * phrase * syllables)
+                    PhoneGlowCanvas(frame: GlowFrame(time: time, level: level, presence: 1,
+                        processing: 0, wavePresence: 0, processingTime: 0, reducedMotion: reducedMotion))
+                }
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .allowsHitTesting(false).accessibilityHidden(true)
+            )
+        } footer: {
+            Text(reducedMotion ? "The light stays still while Reduce Motion is on." :
+                "The preview simulates speech. This changes how the red light responds to your voice.")
         }
     }
 }

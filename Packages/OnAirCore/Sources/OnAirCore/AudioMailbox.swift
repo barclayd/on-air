@@ -7,7 +7,10 @@ public final class AudioMailbox: @unchecked Sendable {
     public init() {}
     public struct Batch: Sendable {
         public var pcm = Data()
-        public var level = 0.0
+        /// Loudest tap since the previous read. Keep the dB headroom for
+        /// close speech even when the Mac-style meter has already reached 1.
+        public fileprivate(set) var peakDecibels = -120.0
+        public var level: Double { pow(min(1, max(0, (peakDecibels + 55) / 40)), 0.85) }
         public var audioAt: Date?
         public var overflow = false
     }
@@ -19,7 +22,7 @@ public final class AudioMailbox: @unchecked Sendable {
     public func gate(_ enabled: Bool) {
         lock.lock(); defer { lock.unlock() }
         resetPending = true
-        collecting = enabled; batch.level = 0; batch.pcm.removeAll(keepingCapacity: false); batch.overflow = false
+        collecting = enabled; batch.peakDecibels = -120; batch.pcm.removeAll(keepingCapacity: false); batch.overflow = false
     }
     /// Construct the AVFoundation callback outside the capture owner's main actor.
     /// Creating it inside AudioCapture.start inherits that actor on iOS and traps
@@ -49,13 +52,13 @@ public final class AudioMailbox: @unchecked Sendable {
         batch.pcm.append(UnsafeBufferPointer(start: UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: length * 2))
         var square = 0.0
         for i in 0..<length { let v = Double(samples[i]) / 32768; square += v * v }
-        // Match the Mac meter. Preserve short syllables across taps in one batch.
+        // Preserve short syllables across taps in one batch.
         let decibels = 20 * log10(max(0.000_001, sqrt(square / Double(max(1, length)))))
-        batch.level = max(batch.level, pow(min(1, max(0, (decibels + 55) / 40)), 0.85))
+        batch.peakDecibels = max(batch.peakDecibels, decibels)
     }
     public func take() -> Batch {
         lock.lock(); defer { lock.unlock() }
-        let value = batch; batch.level = 0; batch.pcm.removeAll(keepingCapacity: true); batch.overflow = false
+        let value = batch; batch.peakDecibels = -120; batch.pcm.removeAll(keepingCapacity: true); batch.overflow = false
         return value
     }
 }
