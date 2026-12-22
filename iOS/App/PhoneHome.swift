@@ -117,6 +117,7 @@ struct PhoneSetup: View {
                 } header: { Text("1 · Your OpenAI key") } footer: {
                     Text("Stored in this iPhone’s Keychain. Only the On Air app reads it; the keyboard never receives your key. Dictation uses your OpenAI account and API billing.")
                 }
+                modelSettings
                 Section {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → On Air")
                     Text("Then select On Air and enable Allow Full Access.")
@@ -151,13 +152,49 @@ struct PhoneSetup: View {
                 .onDisappear { verificationID = UUID(); verification?.cancel(); key = "" }
         }
     }
+    private var modelSettings: some View {
+        Section {
+            Picker("Model", selection: Binding(
+                get: { coordinator.mode.model }, set: { coordinator.selectModel($0) }
+            )) {
+                ForEach(DictationModel.allCases) { model in Text(model.rawValue).tag(model) }
+            }
+            .accessibilityIdentifier("settings.model")
+            switch coordinator.mode.model {
+            case .astra:
+                Toggle("Extra thinking", isOn: Binding(
+                    get: { coordinator.mode == .astraThinking },
+                    set: { coordinator.selectMode($0 ? .astraThinking : .astra) }
+                ))
+                .accessibilityIdentifier("settings.extra-thinking")
+            case .live:
+                Picker("Live delay", selection: Binding(
+                    get: { coordinator.mode }, set: { coordinator.selectMode($0) }
+                )) {
+                    ForEach(DictationMode.delays) { delay in Text(delay.delayLabel).tag(delay) }
+                }
+                .accessibilityIdentifier("settings.live-delay")
+            case .file: EmptyView()
+            }
+        } header: {
+            Text("Dictation")
+        } footer: {
+            switch coordinator.mode.model {
+            case .astra: Text("Astra transcribes after you tap Done. Extra thinking takes longer and may use more API credit.")
+            case .live: Text("Transcribes as you speak. A longer delay gives the model more context.")
+            case .file: Text("Transcribes the full recording after you tap Done.")
+            }
+        }
+        .disabled(verifying || !coordinator.canSelectMode)
+    }
+
     private func verify() {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.hasPrefix("sk-") else { status = "Enter an OpenAI API key"; return }
         coordinator.turnOff()
         verification?.cancel(); let id = UUID(); verificationID = id; verifying = true; status = nil
         verification = Task {
-            let client = OpenAITranscriber(key: { value })
+            let client = OpenAITranscriber(key: { value }, model: coordinator.mode.configuration)
             defer { client.shutdown(); if verificationID == id { verifying = false } }
             do {
                 try await client.verifyConnection()

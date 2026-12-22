@@ -27,13 +27,29 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    or close On Air to release the microphone; interruptions and route changes
    release it as well.
 
+## Choosing a model
+
+Open **On Air → Setup → Dictation**. On iPhone, a fresh install or upgrade
+from build 13 starts with **GPT-6.3 Astra** and **Extra thinking** on. Astra
+transcribes the recording after Done. Extra thinking uses high reasoning
+effort and can increase waiting time and API cost. Turning it off uses low
+effort. The Mac default stays the same.
+
+**GPT Live Transcribe** streams as you speak and offers Low, Medium, High
+and Extra high delay. **GPT Transcribe** uses the complete recording. On Air
+remembers the selected model, Live delay and Astra switch on this device.
+The keyboard, Shortcuts and Control Centre all use this choice. Change it
+between dictations. If the key lacks access to a model, choose another in
+Setup and tap **Retry transcription** while the recording is still available.
+
 ## Brief connection losses
 
-On Air keeps the current turn in memory while it streams. If the connection
+On Air keeps the current turn in memory while you speak. If the connection
 drops, keep speaking and tap Done as usual. On a connection error, timeout or
 HTTP 408, 502, 503 or 504, the keyboard shows **Reconnecting…** and can make up
-to two sequential requests using the complete recording. These use the same
-OpenAI file transcription route as Retry transcription and may use API credit.
+to two additional requests using the complete recording. Astra keeps the same
+Extra thinking setting. Both Transcribe models use GPT Transcribe for replay.
+Each request may use API credit.
 A lost response does not prove the server did not process a request.
 
 The delays are one and three seconds. If iOS reports no network route, each
@@ -48,7 +64,7 @@ transcription** while the app still holds the recording (up to five minutes).
 A manual retry is a single request. Unavailable credentials, rate limits,
 empty audio and local storage errors do not trigger automatic replay.
 
-## Troubleshooting the 1.3.2 beta
+## Troubleshooting the beta
 
 The **Allow microphone access** button in On Air is the only way the app
 requests microphone consent. Returning from the keyboard does not trigger the

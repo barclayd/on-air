@@ -25,7 +25,10 @@ final class SessionCoordinator: ObservableObject {
     private var finishingAt: Date?
     private var commandToken: Int32?
     private var lastDrain = Date.distantPast
-    private let transcriber: any Transcribing
+    @Published private(set) var mode: DictationMode
+    private let defaults: UserDefaults
+    private let makeTranscriber: (DictationMode) -> any Transcribing
+    private var transcriber: any Transcribing
     private let validateKey: () throws -> Void
     private let microphonePermission: () -> Bool
     private let systemIntegration: Bool
@@ -49,15 +52,25 @@ final class SessionCoordinator: ObservableObject {
 
     private convenience init() {
         self.init(store: try? SessionStore.appGroup(), capture: AudioCapture(),
-            transcriber: OpenAITranscriber(key: IPhoneKeychain.load, notes: {
-                UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? ""
-            }), validateKey: { _ = try IPhoneKeychain.load() })
+            makeTranscriber: { mode in
+                OpenAITranscriber(key: IPhoneKeychain.load, model: mode.configuration, notes: {
+                    UserDefaults.standard.string(forKey: DictationPreferences.notesKey) ?? ""
+                })
+            }, validateKey: { _ = try IPhoneKeychain.load() })
     }
-    init(store: SessionStore?, capture: any AudioCapturing, transcriber: any Transcribing,
+
+    init(store: SessionStore?, capture: any AudioCapturing, defaults: UserDefaults = .standard,
+         defaultMode: DictationMode = .astraThinking,
+         makeTranscriber: @escaping (DictationMode) -> any Transcribing,
          validateKey: @escaping () throws -> Void,
          microphonePermission: @escaping () -> Bool = { AVAudioApplication.shared.recordPermission == .granted },
          systemIntegration: Bool = true) {
-        self.store = store; self.capture = capture; self.transcriber = transcriber
+        // Registration supplies the iPhone default without overwriting a saved choice.
+        defaults.register(defaults: [DictationMode.preference: defaultMode.rawValue])
+        let mode = DictationMode.load(defaults)
+        self.mode = mode; self.defaults = defaults
+        self.makeTranscriber = makeTranscriber; self.transcriber = makeTranscriber(mode)
+        self.store = store; self.capture = capture
         diagnostics = store.map(SessionDiagnostics.init)
         diagnostics?.record(.app, .launched)
         self.validateKey = validateKey; self.microphonePermission = microphonePermission
@@ -106,6 +119,22 @@ final class SessionCoordinator: ObservableObject {
     deinit {
         if let commandToken { notify_cancel(commandToken) }
         loop?.cancel()
+    }
+
+    var canSelectMode: Bool {
+        [.off, .ready, .failed].contains(state.phase)
+    }
+
+    func selectModel(_ model: DictationModel) {
+        selectMode(.preferred(model, in: defaults))
+    }
+
+    func selectMode(_ next: DictationMode) {
+        guard canSelectMode, mode != next else { return }
+        transcriber.shutdown()
+        transcriber = makeTranscriber(next)
+        next.save(in: defaults)
+        mode = next
     }
 
     /// Permission is requested in the foreground setup flow, independently of API credentials.
@@ -201,7 +230,7 @@ final class SessionCoordinator: ObservableObject {
             if !readyOnly {
                 state.turnID = UUID(); state.destinationID = destinationID
                 try store?.clearResult(); transcript = nil
-                transcriber.begin()
+                if mode.isLive { transcriber.begin() }
             }
             publish()
         } catch { fail("Could not prepare dictation. Try again.") }
@@ -218,7 +247,8 @@ final class SessionCoordinator: ObservableObject {
         state.startedAt = nil; state.audioAt = nil; captureRequestedAt = Date()
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
-        transcriber.begin(); capture.mailbox.gate(true); publish()
+        if mode.isLive { transcriber.begin() }
+        capture.mailbox.gate(true); publish()
     }
     func finish(expectedTurn: UUID? = nil) {
         guard state.phase == .recording, let turnID = state.turnID,
@@ -259,7 +289,8 @@ final class SessionCoordinator: ObservableObject {
         for attempt in 0...2 {
             try Task.checkCancellation()
             do {
-                if attempt == 0 { return try await transcriber.finish() }
+                if attempt == 0, mode.isLive { return try await transcriber.finish() }
+                // Astra and GPT Transcribe use the complete recording even on the first attempt.
                 return try await transcriber.retry(retryPCM)
             } catch let error as TranscriptionError {
                 try Task.checkCancellation()
@@ -411,7 +442,9 @@ final class SessionCoordinator: ObservableObject {
         guard state.turnID != nil else { return }
         if !batch.pcm.isEmpty {
             guard retryPCM.count + batch.pcm.count <= 14_400_000 else { finish(); return }
-            retryPCM.append(batch.pcm); transcriber.append(batch.pcm); state.level = batch.level
+            retryPCM.append(batch.pcm)
+            if mode.isLive { transcriber.append(batch.pcm) }
+            state.level = batch.level
         }
     }
     private func lostAudio(_ reason: SessionDiagnostics.Event) {

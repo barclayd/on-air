@@ -137,6 +137,9 @@ struct FixtureScreen: View {
                 keyboard.state.phase = value; keyboard.state.startedAt = startedAt
             }
             .task {
+                if ProcessInfo.processInfo.arguments.contains("--check-models") {
+                    await checkModels()
+                }
                 if ProcessInfo.processInfo.arguments.contains("--check-network-recovery") {
                     await checkNetworkRecovery()
                 }
@@ -153,8 +156,9 @@ struct FixtureScreen: View {
                         let store = try SessionStore(directory: directory)
                         defer { try? FileManager.default.removeItem(at: directory) }
                         let capture = FixtureCapture(); let transcriber = FixtureTranscriber()
-                        let session = SessionCoordinator(store: store, capture: capture, transcriber: transcriber,
-                            validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+                        let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                            makeTranscriber: { _ in transcriber }, validateKey: {},
+                            microphonePermission: { true }, systemIntegration: false)
                         await session.startDictation()
                         for _ in 0..<40 {
                             if session.state.phase == .recording { break }
@@ -180,8 +184,9 @@ struct FixtureScreen: View {
                         defer { try? FileManager.default.removeItem(at: directory) }
                         let capture = FixtureCapture(); let transcriber = FixtureTranscriber()
                         var allowed = true
-                        let session = SessionCoordinator(store: store, capture: capture, transcriber: transcriber,
-                            validateKey: {}, microphonePermission: { allowed }, systemIntegration: false)
+                        let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                            makeTranscriber: { _ in transcriber }, validateKey: {},
+                            microphonePermission: { allowed }, systemIntegration: false)
                         capture.startupError = NSError(domain: NSOSStatusErrorDomain,
                             code: AVAudioSession.ErrorCode.insufficientPriority.rawValue)
                         await session.startDictation()
@@ -241,6 +246,68 @@ struct FixtureScreen: View {
 }
 
 extension FixtureScreen {
+    @MainActor private func checkModels() async {
+        let name = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: directory) }
+        do {
+            let store = try SessionStore(directory: directory)
+            let capture = FixtureCapture()
+            var clients = [DictationMode: FixtureTranscriber]()
+            let session = SessionCoordinator(store: store, capture: capture, defaults: defaults,
+                makeTranscriber: { mode in
+                    let client = FixtureTranscriber()
+                    clients[mode] = client
+                    return client
+                }, validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+            defer { session.turnOff() }
+            guard session.mode == .astraThinking, let astra = clients[.astraThinking] else { return }
+            astra.retryFailures = [.connection, .timeout]
+            await session.activateReady()
+            try await session.waitForPhase(.ready)
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            session.selectMode(.xhigh)
+            guard session.mode == .astraThinking, astra.begins == 0, astra.bytes == 0,
+                  astra.retriedBytes.isEmpty else { return }
+            session.finish()
+            session.selectMode(.file)
+            for _ in 0..<300 where session.state.phase == .finishing {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard session.state.phase == .ready, session.mode == .astraThinking, store.result() != nil,
+                  astra.retriedBytes.count == 3, Set(astra.retriedBytes).count == 1,
+                  astra.retriedBytes[0] >= 4_800 else { return }
+
+            // A manual retry can use another model if the key lacks Astra access.
+            session.selectMode(.astra)
+            guard let standard = clients[.astra] else { return }
+            standard.retryFailures = [.rejected("403")]
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            session.finish()
+            try await session.waitForPhase(.failed)
+            guard session.state.canRetry, standard.retriedBytes.count == 1 else { return }
+            session.selectModel(.file)
+            session.retry()
+            try await session.waitForPhase(.ready)
+            guard clients[.file]?.retriedBytes == standard.retriedBytes, store.result() != nil else { return }
+
+            session.selectMode(.xhigh)
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            guard let live = clients[.xhigh], live.begins == 1, live.bytes > 0 else { return }
+            session.finish()
+            for _ in 0..<40 where live.result == nil { try await Task.sleep(for: .milliseconds(25)) }
+            live.complete()
+            try await session.waitForPhase(.ready)
+            guard live.retriedBytes.isEmpty, store.result() != nil, capture.starts == 1,
+                  DictationMode.load(defaults) == .xhigh else { return }
+            audioStatus = "Astra, file retry and live dictation shared one session"
+        } catch { audioStatus = "Model switching failed" }
+    }
+
     @MainActor private func checkNetworkRecovery() async {
         enum Scenario: CaseIterable { case reconnect, offline, lostField, cancelled, rejected }
         do {
@@ -252,8 +319,9 @@ extension FixtureScreen {
                 let capture = FixtureCapture(), client = FixtureTranscriber()
                 client.finishFailure = scenario == .rejected ? .rejected("401") : .connection
                 client.retryFailures = scenario == .offline ? [.timeout, .connection] : [.timeout]
-                let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
-                    validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+                let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                    makeTranscriber: { _ in client }, validateKey: {},
+                    microphonePermission: { true }, systemIntegration: false)
                 defer { session.turnOff() }
                 let field = UUID()
                 try store.publishKeyboardPresence(KeyboardPresence(destinationID: field))
@@ -304,8 +372,9 @@ extension FixtureScreen {
         do {
             let store = try SessionStore(directory: directory)
             let capture = FixtureCapture(), client = FixtureTranscriber()
-            let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
-                validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+            let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                makeTranscriber: { _ in client }, validateKey: {},
+                microphonePermission: { true }, systemIntegration: false)
             defer { session.turnOff() }
             await session.activateReady()
             try await session.waitForPhase(.ready)
@@ -333,8 +402,9 @@ extension FixtureScreen {
             let store = try SessionStore(directory: directory)
             defer { try? FileManager.default.removeItem(at: directory) }
             let capture = FixtureCapture(); let client = FixtureTranscriber()
-            let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
-                validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+            let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                makeTranscriber: { _ in client }, validateKey: {},
+                microphonePermission: { true }, systemIntegration: false)
             defer { session.turnOff() }
             func show() {
                 keyboard.fullAccess = true; keyboard.state = session.state
@@ -487,8 +557,9 @@ private struct KeyboardHost: View {
                     client.finishFailure = .connection
                     client.retryFailures = [.timeout]
                 }
-                let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
-                    validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+                let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                    makeTranscriber: { _ in client }, validateKey: {},
+                    microphonePermission: { true }, systemIntegration: false)
                 defer { session.turnOff() }
                 await session.activateReady()
                 while !Task.isCancelled {

@@ -1,6 +1,59 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testModelsSwitchBetweenTurnsAndReplayOnlyCompletedRecordings() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-models"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Astra, file retry and live dictation shared one session"].waitForExistence(timeout: 20))
+    }
+
+    @MainActor func testDictationSettingsRememberAstraThinkingAndLiveDelay() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        let model = app.descendants(matching: .any)["settings.model"].firstMatch
+        let thinking = app.descendants(matching: .any)["settings.extra-thinking"].firstMatch
+        let delay = app.descendants(matching: .any)["settings.live-delay"].firstMatch
+        func toggleThinking() {
+            // SwiftUI exposes the entire row as the switch. Tap the trailing control.
+            thinking.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        func openSetup() {
+            app.launch()
+            XCTAssertTrue(app.buttons["Setup"].waitForExistence(timeout: 10))
+            app.buttons["Setup"].tap()
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+        }
+        openSetup()
+        XCTAssertTrue(model.label.contains("GPT-6.3 Astra"))
+        XCTAssertEqual(thinking.value as? String, "1")
+        toggleThinking()
+        XCTAssertEqual(thinking.value as? String, "0")
+        model.tap()
+        app.buttons["GPT Live Transcribe"].tap()
+        XCTAssertTrue(delay.waitForExistence(timeout: 3))
+        XCTAssertFalse(thinking.exists)
+        delay.tap()
+        app.buttons["Extra high"].tap()
+        XCTAssertTrue(delay.label.contains("Extra high"))
+        model.tap()
+        app.buttons["GPT Transcribe"].tap()
+        XCTAssertFalse(delay.exists)
+        XCTAssertFalse(thinking.exists)
+        app.terminate()
+        openSetup()
+        XCTAssertTrue(model.label.contains("GPT Transcribe"))
+        model.tap()
+        app.buttons["GPT Live Transcribe"].tap()
+        XCTAssertTrue(delay.label.contains("Extra high"))
+        delay.tap()
+        app.buttons["Low"].tap()
+        model.tap()
+        app.buttons["GPT-6.3 Astra"].tap()
+        XCTAssertEqual(thinking.value as? String, "0")
+        toggleThinking()
+        XCTAssertEqual(thinking.value as? String, "1")
+    }
+
     @MainActor func testKeyboardHandoffDoesNotPromptForMicrophoneAccess() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
         app.resetAuthorizationStatus(for: .microphone)
