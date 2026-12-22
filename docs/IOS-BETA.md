@@ -6,9 +6,18 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
 
 ## Trying the beta
 
-1. Install and open the signed app. Tap **Allow microphone access**, then **Allow** in Apple’s permission prompt. Setup shows **Allowed** if access was already granted, or **Open Settings** if it was denied. Verify your OpenAI key in Setup.
-2. In Settings → General → Keyboard → Keyboards, add On Air and enable Allow
-   Full Access. Use the globe button to return to your usual typing keyboard.
+1. First launch opens a two-step introduction. Tap **How it works** for a
+   silent preview without credentials or microphone access. Tap **Allow** in
+   the Microphone row to request access. A denial leaves a link to Settings.
+2. Choose **Set up keyboard**. In the main iOS Settings list, go to
+   **General → Keyboard → Keyboards → Add New Keyboard**. Add **On Air**,
+   then tap its entry and enable **Allow Full Access** for dictation. Return
+   to On Air and tap **Continue**. This acknowledges the guide, without
+   assuming iOS granted access. Add optional dictation notes, enter an
+   OpenAI API key and tap **Verify**. Successful setup plays the Mac
+   completion animation. Skip and Reduce Motion both lead to the globe tip.
+   Existing users with a saved key and permission go straight to the practice
+   field. The keyboard guide and preview remain available under **Setup**.
 3. Place the cursor in your app and select On Air from the keyboard list.
    Choosing the keyboard starts one dictation; there is no enable/disable switch.
 4. Tap **Done** to finish the current dictation immediately. The red
@@ -90,7 +99,7 @@ credentials, rate limits, empty audio and storage errors never trigger replay.
 
 ## Troubleshooting the beta
 
-The **Allow microphone access** button in On Air is the only way the app
+The **Allow** button in the Microphone row is the only way the app
 requests microphone consent. Returning from the keyboard does not trigger the
 permission dialog. Full Access is a separate iOS keyboard setting. If the
 microphone stops unexpectedly, open On Air to reconnect it, then return
@@ -152,10 +161,13 @@ microphone in that case. The system controls the actual level. On Air never
 moves the volume slider or sends playback commands.
 There are no enable switches or session-duration controls.
 
-A terminated app or released audio session still needs a foreground start under
-iOS's rules. Only those cold starts use the public SwiftUI `onair://keyboard`
-handoff and iOS's native return control; no private app-launch or auto-return API
-is used. An established session has no handoff expiry and is reused after Done,
+A terminated app or released audio session still needs a foreground start.
+Open On Air, then return to your text field. The extension only offers to
+open Settings. If dictation is unavailable, **Type instead** provides local
+letters, numbers, punctuation, space, return and delete without Full Access
+or a network request. Text goes directly to the current field. Use the
+microphone key to return to dictation or the globe to change keyboards.
+An established session has no handoff expiry and is reused after Done,
 keyboard changes and locking. Background resumption, routes, battery impact and
 cross-app insertion still need physical-device checks. Active dictations and
 completed transcript delivery are each limited to five minutes.
@@ -216,7 +228,7 @@ For a separate simulator-only integration check, build the scheme with
 Keep simulator signing enabled for App Groups. Use a fresh, dedicated simulator
 and install both OnAirPhone.app and OnAirInputFixture.app from its Debug products.
 Add the keyboard in simulated Settings and check the Full Access instructions
-before enabling that permission. Launch the fixture with
+before enabling that permission. Try **Type instead** and test shift, numbers and delete in the fixture. Launch the fixture with
 `xcrun simctl launch "$IOS_SIMULATOR_UDID" com.danbarclay.onair.ios.fixture --host-keyboard`.
 
 The fixture owns the production coordinator in the foreground and supplies
@@ -247,6 +259,14 @@ On Air and tap Done. Verify one automatic insertion without sending anything.
 Repeat with an existing draft, then move the cursor during a turn and verify
 insertion waits for a tap. This exercises the real Messages composer with a
 simulated audio source. The fixture is excluded from the TestFlight app.
+
+## Before a public release
+
+This is an internal build. Check fresh setup, upgrading with a saved key,
+larger text, Reduce Motion, real microphone handoff, playback and keyboard
+switching with Full Access off and on. Review the [extension requirements](https://developer.apple.com/app-store/review/guidelines/#extensions),
+privacy disclosures, third-party AI consent and reviewer access before any
+App Store submission.
 
 ## Validation status
 

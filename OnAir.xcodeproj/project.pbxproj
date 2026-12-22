@@ -72,6 +72,9 @@
 		D51AD03EFF2B51BA4685189C /* OnAirSession in Frameworks */ = {isa = PBXBuildFile; productRef = F21A275B74D4D9F024EC277C /* OnAirSession */; };
 		D6B1C2CC3B634BD317D71FC8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9FAA97675AA5B667FE3F1BBB /* Foundation.framework */; };
 		D6DC96F64D3AC01477D5D867 /* PhoneHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB8136EDC1645E06ADA5A37A /* PhoneHome.swift */; };
+		8613DDE1A34063F283BA3DBE /* PhoneSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBD3ECFBE06FA14AA30BC6C4 /* PhoneSetup.swift */; };
+		D5AAB1CCD03487B1A99A418A /* PhoneOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 525591AA7F24AAFB5BA19178 /* PhoneOnboarding.swift */; };
+		2C6321C39B83CBBB5C30F062 /* PhoneStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C22732AA76E5BD475BEA0CF /* PhoneStyle.swift */; };
 		DD480260072A6791C65104A6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2ED0A09DA15CBBF509B09B3C /* PrivacyInfo.xcprivacy */; };
 		F211BB226BC75EE240723956 /* GlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4402B5BD4CC5D5B68BA7DCA /* GlowView.swift */; };
 		F8680A6E6E468AAFA045F78C /* OnAirCore in Frameworks */ = {isa = PBXBuildFile; productRef = B8DB0CB88F3AA87672C60D1B /* OnAirCore */; };
@@ -174,6 +177,9 @@
 		C10700000000000000000008 /* Sparkle-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "Sparkle-LICENSE.txt"; path = "Resources/Sparkle-LICENSE.txt"; sourceTree = "<group>"; };
 		C5CDCE31E9901C2D2342743E /* PhoneUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhoneUITests.swift; path = Tests/PhoneUITests.swift; sourceTree = "<group>"; };
 		CB8136EDC1645E06ADA5A37A /* PhoneHome.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhoneHome.swift; path = App/PhoneHome.swift; sourceTree = "<group>"; };
+		DBD3ECFBE06FA14AA30BC6C4 /* PhoneSetup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhoneSetup.swift; path = App/PhoneSetup.swift; sourceTree = "<group>"; };
+		525591AA7F24AAFB5BA19178 /* PhoneOnboarding.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhoneOnboarding.swift; path = App/PhoneOnboarding.swift; sourceTree = "<group>"; };
+		0C22732AA76E5BD475BEA0CF /* PhoneStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhoneStyle.swift; path = App/PhoneStyle.swift; sourceTree = "<group>"; };
 		CCBEE8EEE45F5DE96A016F96 /* MicrophoneInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MicrophoneInput.swift; path = Audio/MicrophoneInput.swift; sourceTree = "<group>"; };
 		E1B9624C2EDACDE5A7856BC3 /* OnAirPhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OnAirPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E26E26F576561F9C9D6EBA7D /* MicrophoneMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MicrophoneMeter.swift; path = Audio/MicrophoneMeter.swift; sourceTree = "<group>"; };
@@ -284,6 +290,9 @@
 				67DDC6C4FEC0D85E47ADF06F /* OnAir.entitlements */,
 				ADF2797033EDEC7DCCC8C97E /* OnAirPhoneApp.swift */,
 				CB8136EDC1645E06ADA5A37A /* PhoneHome.swift */,
+				DBD3ECFBE06FA14AA30BC6C4 /* PhoneSetup.swift */,
+				525591AA7F24AAFB5BA19178 /* PhoneOnboarding.swift */,
+				0C22732AA76E5BD475BEA0CF /* PhoneStyle.swift */,
 				8460BE2EF3D6B6211CE365ED /* SessionCoordinator.swift */,
 				139B0B50B3C3F4295084D276 /* Info.plist */,
 				A2C0FA42B9F6B118FB85BF3A /* InputFixture.swift */,
@@ -661,6 +670,9 @@
 				80FB8C16A2D8666C1A815A24 /* IPhoneKeychain.swift in Sources */,
 				7187078551D5626B49F69B75 /* OnAirPhoneApp.swift in Sources */,
 				D6DC96F64D3AC01477D5D867 /* PhoneHome.swift in Sources */,
+				8613DDE1A34063F283BA3DBE /* PhoneSetup.swift in Sources */,
+				D5AAB1CCD03487B1A99A418A /* PhoneOnboarding.swift in Sources */,
+				2C6321C39B83CBBB5C30F062 /* PhoneStyle.swift in Sources */,
 				27BA80194E7A33C63B971AA3 /* SessionCoordinator.swift in Sources */,
 				FAFB323EDE7F13B0502C590E /* DictationPanel.swift in Sources */,
 				0D0F43B6BDC9C574F196C4FA /* OnAirActivity.swift in Sources */,
@@ -731,7 +743,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = YES;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios;
@@ -767,7 +779,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = YES;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.keyboard;
@@ -802,7 +814,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = NO;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.keyboard;
@@ -838,7 +850,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ON_AIR_BUNDLE_IDENTIFIER = com.danbarclay.onair;
 				ON_AIR_PRODUCT_NAME = "On Air";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D ON_AIR_PACKAGES";
@@ -868,7 +880,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = NO;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios;
@@ -920,7 +932,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.fixture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -973,7 +985,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = YES;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.activities;
@@ -1027,7 +1039,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ON_AIR_BUNDLE_IDENTIFIER = com.danbarclay.onair;
 				ON_AIR_PRODUCT_NAME = "On Air";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D ON_AIR_PACKAGES";
@@ -1057,7 +1069,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.fixture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1091,7 +1103,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				ONLY_ACTIVE_ARCH = NO;
 				ON_AIR_IOS_SIGNING_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.danbarclay.onair.ios.activities;

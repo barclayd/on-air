@@ -27,6 +27,12 @@ final class KeyboardViewController: UIInputViewController {
         hasDictationKey = true
         model.send = { [weak self] action in self?.send(action) }
         model.insert = { [weak self] in self?.deliver(explicit: true) }
+        model.typeKey = { [weak self] key in
+            guard let self, visible, model.typing else { return }
+            // Keep manual input entirely between the extension and its host.
+            if let key { textDocumentProxy.insertText(key) }
+            else { textDocumentProxy.deleteBackward() }
+        }
         model.settings = { [weak self] in
             // Public settings route only. Cold activation uses an explicit visit
             // to the containing app; no responder-chain/private launch workaround.
@@ -61,6 +67,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         autoListen = true; model.needsHandoff = false; model.issue = nil
         resumeAfter = .distantPast
+        model.typing = false
         visible = true; model.fullAccess = hasFullAccess
         store = model.fullAccess ? try? SessionStore.appGroup() : nil
         diagnostics?.record(.keyboard, .keyboardShown)
@@ -142,6 +149,10 @@ final class KeyboardViewController: UIInputViewController {
                 pendingCommand = nil; model.pending = false; waitingForMicrophone = false
                 insertion.invalidate()
             }
+        }
+        guard !model.typing else {
+            autoListen = false
+            return
         }
         guard allowed else { return }
         if store == nil { store = try? SessionStore.appGroup() }

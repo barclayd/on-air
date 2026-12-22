@@ -62,14 +62,6 @@ final class PhoneUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Setup"].waitForExistence(timeout: 10))
             app.buttons["Setup"].tap()
             XCTAssertTrue(model.waitForExistence(timeout: 5))
-            // Leave space for the row below the picker when its content
-            // changes on a short screen, including the Duo's outer display.
-            if app.frame.height < 750 {
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
-                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
-                    withVelocity: .slow, thenHoldForDuration: 0.3)
-                XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            }
         }
         openSetup()
         XCTAssertTrue(model.label.contains("GPT-6.3 Astra"))
@@ -109,7 +101,11 @@ final class PhoneUITests: XCTestCase {
             app.buttons["Setup"].tap()
             let slider = app.sliders["settings.glow"]
             // On the Duo the form creates the slider only once scrolled into view.
-            if !slider.waitForExistence(timeout: 1) || !slider.isHittable { app.swipeUp() }
+            if !slider.waitForExistence(timeout: 1) || !slider.isHittable {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.55))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -240)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
             XCTAssertTrue(slider.wait(for: \.isHittable, toEqual: true, timeout: 5))
             return slider
         }
@@ -213,16 +209,51 @@ final class PhoneUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCTAssertTrue(springboard.alerts.firstMatch.waitForExistence(timeout: 10))
         springboard.alerts.firstMatch.buttons["Allow"].tap()
-        XCTAssertTrue(app.buttons["Set up On Air"].waitForExistence(timeout: 5))
+        let guide = app.buttons["Set up On Air keyboard"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["sessionToggle"].exists)
         XCTAssertFalse(app.textFields["practiceField"].exists)
-        app.buttons["Setup"].tap()
-        XCTAssertTrue(app.staticTexts["Allowed"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.secureTextFields["apiKeyField"].exists)
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["Add the keyboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Open Settings"].isHittable)
+        app.buttons["setup.guide.continue"].tap()
+        XCTAssertTrue(app.secureTextFields["apiKeyField"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Verify and save key"].isEnabled)
         XCTAssertFalse(app.switches["Stay ready after dictation"].exists)
+        app.buttons["Back"].tap()
+        XCTAssertTrue(guide.waitForExistence(timeout: 5))
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.secureTextFields["apiKeyField"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testPreviewNeverRequestsMicrophoneAccess() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        app.resetAuthorizationStatus(for: .microphone)
+        app.launch()
+        app.buttons["How it works"].tap()
+        XCTAssertTrue(app.staticTexts["How it works"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Done"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Set up On Air"].exists)
+        XCTAssertTrue(app.buttons["Allow microphone access"].waitForExistence(timeout: 5))
+        XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists)
+    }
+
+    @MainActor func testTypingWithoutFullAccess() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--local-typing"]
+        app.launch()
+        app.buttons["Type instead"].tap()
+        app.buttons["Shift"].tap()
+        app.buttons["H"].tap()
+        app.buttons["i"].tap()
+        app.buttons["space"].tap()
+        app.buttons["123"].tap()
+        app.buttons["1"].tap()
+        app.buttons["Delete"].tap()
+        app.buttons["2"].tap()
+        XCTAssertEqual(app.textFields["firstField"].value as? String, "Hi 2")
+        app.buttons["Back to dictation"].tap()
+        XCTAssertTrue(app.staticTexts["Allow Full Access"].waitForExistence(timeout: 3))
     }
 
     @MainActor func testDeniedMicrophoneKeepsDictationUnavailable() {
@@ -237,7 +268,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Open Settings"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["sessionToggle"].exists)
         XCTAssertFalse(app.textFields["practiceField"].exists)
-        XCTAssertTrue(app.buttons["Set up On Air"].exists)
+        XCTAssertTrue(app.buttons["Set up On Air keyboard"].exists)
     }
 
     @MainActor func testRecordingPresentationAndRecovery() {

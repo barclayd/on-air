@@ -261,6 +261,15 @@ struct FixtureScreen: View {
                     }
                     audioStatus = mailbox.take().pcm.isEmpty ? "Audio callback failed" : "Audio callback passed"
                 }
+                if ProcessInfo.processInfo.arguments.contains("--local-typing") {
+                    let binding = $first
+                    keyboard.typeKey = { key in
+                        if let key { binding.wrappedValue.append(key) }
+                        else if !binding.wrappedValue.isEmpty { binding.wrappedValue.removeLast() }
+                    }
+                    phase = .ready
+                    return
+                }
                 keyboard.fullAccess = true
                 keyboard.state.microphoneAuthorized = true
                 if ProcessInfo.processInfo.arguments.contains("--empty-turn") {
