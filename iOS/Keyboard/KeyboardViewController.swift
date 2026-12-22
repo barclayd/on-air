@@ -13,6 +13,7 @@ final class KeyboardViewController: UIInputViewController {
     private var visible = false
     private var insertion = InsertionGuard()
     private var inserting = false
+    private var loggedUnchangedInput = false
     private var pendingCommand: SessionCommand?
     private var resumeAfter = Date.distantPast
     private var autoListen = true
@@ -65,9 +66,13 @@ final class KeyboardViewController: UIInputViewController {
         diagnostics?.record(.keyboard, .keyboardShown)
         poll?.cancel()
         poll = Task { [weak self] in
+            // Let UIKit attach the host proxy and deliver its initial selection
+            // before taking the snapshot. Never ignore a change after capture.
+            try? await Task.sleep(for: .milliseconds(30))
             while !Task.isCancelled {
                 self?.refresh()
-                try? await Task.sleep(for: .milliseconds(100))
+                let recording = self?.model.state.phase == .recording
+                try? await Task.sleep(for: .milliseconds(recording ? 50 : 100))
             }
         }
     }
@@ -96,10 +101,30 @@ final class KeyboardViewController: UIInputViewController {
         super.selectionDidChange(textInput)
         documentChanged()
     }
+    private func documentID(of proxy: any UITextDocumentProxy) -> UUID? {
+        // During textDidChange between two fields, UIKit can return nil from
+        // this public nonnull getter. Bridging nil directly to Swift.UUID traps.
+        let getter = #selector(getter: UITextDocumentProxy.documentIdentifier)
+        guard proxy.responds(to: getter) else { return nil }
+        return proxy.perform(getter)?.takeUnretainedValue() as? UUID
+    }
+
+    private func context(of proxy: any UITextDocumentProxy) -> InsertionContext? {
+        InsertionContext(before: proxy.documentContextBeforeInput, selection: proxy.selectedText,
+                         after: proxy.documentContextAfterInput, hasText: proxy.hasText)
+    }
+
     private func documentChanged() {
-        guard !inserting, insertion.destinationID != nil else { return }
-        diagnostics?.record(.keyboard, .destinationChanged)
-        insertion.documentChanged()
+        guard visible, !inserting, insertion.destinationID != nil else { return }
+        let proxy = textDocumentProxy
+        let document = documentID(of: proxy)
+        let snapshot = document == nil ? nil : context(of: proxy)
+        if !insertion.revalidate(documentID: document, context: snapshot) {
+            diagnostics?.record(.keyboard, .destinationChanged)
+        } else if !loggedUnchangedInput {
+            diagnostics?.record(.keyboard, .inputUnchanged)
+            loggedUnchangedInput = true
+        }
     }
 
     private func refresh() {
@@ -159,7 +184,7 @@ final class KeyboardViewController: UIInputViewController {
         if let result = model.result {
             let claimed = store?.wasClaimed(result.turnID) == true
             if model.uncertainDelivery != claimed { model.uncertainDelivery = claimed }
-            if insertion.permits(result, documentID: textDocumentProxy.documentIdentifier, visible: visible) {
+            if !claimed, let destination = insertion.destinationID, destination == result.destinationID {
                 deliver(explicit: false)
             }
         }
@@ -201,7 +226,13 @@ final class KeyboardViewController: UIInputViewController {
         if action == .start, !state.microphoneAuthorized || (state.phase != .ready && state.phase != .off) {
             model.issue = "Open On Air to prepare your microphone, then return here."; return
         }
-        let destination = action == .start ? insertion.capture(documentID: textDocumentProxy.documentIdentifier) : nil
+        var destination: UUID?
+        if action == .start {
+            let proxy = textDocumentProxy
+            loggedUnchangedInput = false
+            let document = documentID(of: proxy)
+            destination = insertion.capture(documentID: document, context: document == nil ? nil : context(of: proxy))
+        }
         if action == .finish || action == .cancel || action == .turnOff { autoListen = false; waitingForMicrophone = false }
         if action == .cancel { resumeAfter = Date().addingTimeInterval(0.3) }
         if action == .cancel || action == .turnOff {
@@ -224,7 +255,14 @@ final class KeyboardViewController: UIInputViewController {
     private func deliver(explicit: Bool) {
         guard visible, hasFullAccess, let store, let result = store.result() else { return }
         if !explicit {
-            guard insertion.permits(result, documentID: textDocumentProxy.documentIdentifier, visible: visible) else { return }
+            let proxy = textDocumentProxy
+            guard let document = documentID(of: proxy),
+                  insertion.revalidate(documentID: document, context: context(of: proxy)),
+                  insertion.permits(result, documentID: document, visible: visible) else {
+                insertion.documentChanged()
+                diagnostics?.record(.keyboard, .destinationChanged)
+                return
+            }
         }
         do {
             guard let claimed = try store.claim(result.turnID, explicit: explicit) else { return }

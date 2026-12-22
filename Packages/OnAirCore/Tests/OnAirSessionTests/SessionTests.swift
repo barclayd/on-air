@@ -8,6 +8,59 @@ struct SessionTests {
     private func temporaryStore() throws -> SessionStore {
         try SessionStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("onair-test-\(UUID())"))
     }
+    @Test func repeatedSelectionOfAnEmptyComposerAllowsDelivery() {
+        let empty = InsertionContext(before: nil, selection: nil, after: "", hasText: false)
+        let equivalent = InsertionContext(before: "", selection: "", after: nil, hasText: false)
+        #expect(empty != nil && equivalent == empty)
+        let document = UUID()
+        var guardrail = InsertionGuard()
+        let id = guardrail.capture(documentID: document, context: empty)
+        let result = TranscriptRecord(turnID: UUID(), destinationID: id, text: "Fixture", now: now)
+        for _ in 0..<4 {
+            let unchanged = guardrail.revalidate(documentID: document, context: equivalent)
+            #expect(unchanged)
+        }
+        #expect(guardrail.permits(result, documentID: document, visible: true, now: now))
+        let replacement = guardrail.revalidate(documentID: UUID(), context: equivalent)
+        #expect(!replacement)
+        #expect(!guardrail.permits(result, documentID: document, visible: true, now: now))
+    }
+
+    @Test func missingDocumentDuringHandoffKeepsCaptureWithoutAutomaticDelivery() {
+        let empty = InsertionContext(before: nil, selection: nil, after: nil, hasText: false)
+        var target = InsertionGuard()
+        let lease = target.capture(documentID: nil, context: empty)
+        #expect(target.leaseID == lease && target.destinationID == nil)
+        let id = target.capture(documentID: UUID(), context: empty)
+        let same = target.revalidate(documentID: nil, context: empty)
+        #expect(!same && target.leaseID == id && target.destinationID == nil)
+    }
+
+    @Test func editsSelectionAndUnavailableContextRequireManualInsertion() {
+        let document = UUID()
+        let original = InsertionContext(before: "ab", selection: nil, after: "c", hasText: true)
+        let unavailable = InsertionContext(before: nil, selection: nil, after: nil, hasText: true)
+        #expect(unavailable == nil)
+        for change in [
+            InsertionContext(before: "ax", selection: nil, after: "c", hasText: true),
+            InsertionContext(before: "a", selection: nil, after: "bc", hasText: true),
+            InsertionContext(before: "a", selection: "b", after: "c", hasText: true),
+            unavailable
+        ] {
+            var guardrail = InsertionGuard()
+            let id = guardrail.capture(documentID: document, context: original)
+            let repeated = guardrail.revalidate(documentID: document, context: original)
+            let moved = guardrail.revalidate(documentID: document, context: change)
+            let returned = guardrail.revalidate(documentID: document, context: original)
+            #expect(repeated && !moved && !returned)
+            #expect(guardrail.leaseID == id && guardrail.destinationID == nil)
+        }
+        var guardrail = InsertionGuard()
+        guardrail.capture(documentID: document, context: unavailable)
+        let repeated = guardrail.revalidate(documentID: document, context: unavailable)
+        #expect(!repeated)
+    }
+
     @Test func selectionChangeProtectsInsertionWithoutEndingCapture() {
         let document = UUID()
         var target = InsertionGuard()

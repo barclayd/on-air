@@ -7,7 +7,7 @@ public struct SessionDiagnostics: Sendable {
     public enum Event: String, Sendable, Codable {
         case launched, permissionRequested, permissionAllowed, permissionDenied, permissionUndecided
         case keyboardShown, keyboardHidden, handoff, commandQueued, commandAcknowledged, commandReceived, commandTimeout
-        case destinationChanged, startFailed, engineStopped, audioTimeout, audioOverflow
+        case inputUnchanged, destinationChanged, startFailed, engineStopped, audioTimeout, audioOverflow
         case leaseLost, interruption, routeChanged, locked, storageFailure
         case starting, ready, recording, finishing, failed, off, retry, cancelled
         case transcriptionFailed, resultSaved, manualInsertion, insertionRequested, insertionUncertain
