@@ -42,6 +42,15 @@ The keyboard, Shortcuts and Control Centre all use this choice. Change it
 between dictations. If the key lacks access to a model, choose another in
 Setup and tap **Retry transcription** while the recording is still available.
 
+## Tuning the red light
+
+In **On Air → Setup → Glow sensitivity**, try the 70% default, then change
+the percentage in 5% steps. The preview uses simulated speech. The next
+dictation uses your saved setting in the keyboard and app, including when
+the microphone is already ready. Speak softly, emphasise a few words, then
+pause. The light should rise and brighten on speech and settle in the gaps.
+Only the visuals change. Reduce Motion keeps the glow still.
+
 ## Brief connection losses
 
 On Air keeps the current turn in memory while you speak. If the connection
@@ -140,7 +149,9 @@ Set `IOS_SIMULATOR_UDID` to use a specific simulator; otherwise the script creat
 or reuses its isolated `On Air CI` simulator. The CI job runs these same checks.
 `OnAirInputFixture` is a separate simulator presentation/input fixture: its
 recording levels are synthetic, and it never uses the microphone or OpenAI.
-It is not embedded in the iPhone app or its archive.
+It is not embedded in the iPhone app or its archive. Launch the fixture with
+`--preview-keyboard-session` to compare 15%, 70% and 100% sensitivity using
+the same simulated speech pattern over three dictations.
 
 The portable package includes transcription, formatting, rendering and session
 contracts. Mac targets import it; standalone compiler checks compile the same

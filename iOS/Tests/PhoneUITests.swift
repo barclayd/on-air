@@ -54,6 +54,30 @@ final class PhoneUITests: XCTestCase {
         XCTAssertEqual(thinking.value as? String, "1")
     }
 
+    @MainActor func testGlowSensitivityPersistsAcrossLaunches() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        func openSlider() -> XCUIElement {
+            app.launch()
+            app.buttons["Setup"].tap()
+            let slider = app.sliders["settings.glow"]
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            if !slider.isHittable { app.swipeUp() }
+            return slider
+        }
+        let slider = openSlider()
+        // XCTest drags the thumb in screen coordinates. Check the exact
+        // snapped value across launches, including a stored zero.
+        let initial = slider.normalizedSliderPosition
+        let target: CGFloat = initial > 0.5 ? 0 : 1
+        slider.adjust(toNormalizedSliderPosition: target)
+        let selected = slider.normalizedSliderPosition
+        XCTAssertEqual(selected, target, accuracy: 0.001)
+        app.terminate()
+        let saved = openSlider()
+        XCTAssertEqual(saved.normalizedSliderPosition, selected, accuracy: 0.001)
+        saved.adjust(toNormalizedSliderPosition: initial)
+    }
+
     @MainActor func testKeyboardHandoffDoesNotPromptForMicrophoneAccess() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
         app.resetAuthorizationStatus(for: .microphone)

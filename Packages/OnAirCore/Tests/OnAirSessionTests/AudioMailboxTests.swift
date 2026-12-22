@@ -58,6 +58,53 @@ struct AudioMailboxTests {
         #expect(mailbox.take().level < 0.01)
     }
 
+    @Test func phoneGlowRetainsHeadroomAndDoesNotChangeAudio() throws {
+        let (buffer, converter, output) = try buffers()
+        let mailbox = AudioMailbox()
+        func measure(_ gain: Float) -> AudioMailbox.Batch {
+            mailbox.gate(true)
+            for i in 0..<Int(buffer.frameLength) {
+                buffer.floatChannelData![0][i] = gain * Float(sin(Double(i) / 48_000 * 440 * 2 * .pi))
+            }
+            mailbox.receive(buffer, converter: converter, output: output)
+            return mailbox.take()
+        }
+        let speech = measure(0.32)
+        let loud = measure(0.85)
+        #expect(speech.level == loud.level)
+        let glow = VoiceGlow()
+        #expect(glow.level(decibels: speech.peakDecibels) < glow.level(decibels: loud.peakDecibels))
+        #expect(glow.level(decibels: mailbox.take().peakDecibels) == 0)
+        #expect(measure(0.32).pcm == speech.pcm)
+        mailbox.gate(false)
+        #expect(glow.level(decibels: mailbox.take().peakDecibels) == 0)
+    }
+
+    @Test func sensitivityChangesSpeechWithoutRaisingTheNoiseFloor() {
+        #expect(VoiceGlow().sensitivity == 0.7)
+        #expect(VoiceGlow(sensitivity: .nan).sensitivity == 0.7)
+        #expect(VoiceGlow(sensitivity: -1).sensitivity == 0)
+        #expect(VoiceGlow(sensitivity: 2).sensitivity == 1)
+        var previous = 0.0
+        for step in 0...20 {
+            let glow = VoiceGlow(sensitivity: Double(step) / 20)
+            #expect(glow.level(decibels: -60) == 0)
+            #expect(glow.level(decibels: .nan) == 0)
+            let soft = glow.level(decibels: -42)
+            let normal = glow.level(decibels: -28)
+            let strong = glow.level(decibels: -12)
+            #expect(soft > 0 && normal > soft && strong > normal && strong <= 1)
+            #expect(VoiceGlow.intensity(level: strong) > VoiceGlow.intensity(level: soft))
+            #expect(normal > previous)
+            previous = normal
+        }
+        var envelope = VoiceGlow.envelope()
+        envelope.update(1, at: 0)
+        #expect(envelope.value(at: 0.05) > 0.7)
+        envelope.update(0, at: 0.05)
+        #expect(envelope.value(at: 0.4) < 0.08)
+    }
+
     @Test func speechAcceleratesTheWaveContinuouslyAndSilenceSettlesIt() {
         var envelope = LevelEnvelope()
         let quiet = envelope.motionTime(at: 1) - envelope.motionTime(at: 0)

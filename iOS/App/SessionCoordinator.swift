@@ -7,6 +7,7 @@ import UIKit
 import OSLog
 import OnAirCore
 import OnAirSession
+import OnAirVisuals
 
 /// One owner for UI, keyboard commands and headless system intents. All state
 /// transitions run on this actor; an old completion can never mutate a new turn.
@@ -40,6 +41,7 @@ final class SessionCoordinator: ObservableObject {
     private var activityTail: Task<Void, Never>?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var finalisationID = UUID()
+    private var glow = VoiceGlow()
     private var retryPCM = Data()
     private var retryUntil: Date?
     private var captureRequestedAt: Date?
@@ -230,7 +232,7 @@ final class SessionCoordinator: ObservableObject {
             if !readyOnly {
                 state.turnID = UUID(); state.destinationID = destinationID
                 try store?.clearResult(); transcript = nil
-                if mode.isLive { transcriber.begin() }
+                beginTranscription()
             }
             publish()
         } catch { fail("Could not prepare dictation. Try again.") }
@@ -247,8 +249,13 @@ final class SessionCoordinator: ObservableObject {
         state.startedAt = nil; state.audioAt = nil; captureRequestedAt = Date()
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
-        if mode.isLive { transcriber.begin() }
+        beginTranscription()
         capture.mailbox.gate(true); publish()
+    }
+    private func beginTranscription() {
+        // Read once per turn. The keyboard only needs the resulting level.
+        glow = VoiceGlow(sensitivity: defaults.object(forKey: VoiceGlow.preference) as? Double)
+        if mode.isLive { transcriber.begin() }
     }
     func finish(expectedTurn: UUID? = nil) {
         guard state.phase == .recording, let turnID = state.turnID,
@@ -444,7 +451,7 @@ final class SessionCoordinator: ObservableObject {
             guard retryPCM.count + batch.pcm.count <= 14_400_000 else { finish(); return }
             retryPCM.append(batch.pcm)
             if mode.isLive { transcriber.append(batch.pcm) }
-            state.level = batch.level
+            state.level = glow.level(decibels: batch.peakDecibels)
         }
     }
     private func lostAudio(_ reason: SessionDiagnostics.Event) {

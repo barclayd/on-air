@@ -2,6 +2,7 @@ import AVFAudio
 import SwiftUI
 import OnAirCore
 import OnAirSession
+import OnAirVisuals
 
 struct PhoneHome: View {
     @ObservedObject var coordinator: SessionCoordinator
@@ -118,6 +119,7 @@ struct PhoneSetup: View {
                     Text("Stored in this iPhone’s Keychain. Only the On Air app reads it; the keyboard never receives your key. Dictation uses your OpenAI account and API billing.")
                 }
                 modelSettings
+                GlowSettings()
                 Section {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → On Air")
                     Text("Then select On Air and enable Allow Full Access.")
@@ -205,6 +207,54 @@ struct PhoneSetup: View {
                 guard !Task.isCancelled, verificationID == id else { return }
                 status = (error as? TranscriptionError)?.localizedDescription ?? "Could not save the key. Try again."
             }
+        }
+    }
+}
+
+private struct GlowSettings: View {
+    @AppStorage(VoiceGlow.preference) private var sensitivity = VoiceGlow.defaultSensitivity
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var origin = Date()
+
+    var body: some View {
+        Section {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("Glow sensitivity")
+                    Spacer()
+                    Text(sensitivity, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+                .accessibilityHidden(true)
+                Slider(value: $sensitivity, in: 0...1, step: 0.05)
+                    .tint(.red)
+                    .accessibilityLabel("Glow sensitivity")
+                    .accessibilityIdentifier("settings.glow")
+                HStack {
+                    Text("Subtle")
+                    Spacer()
+                    Text("Strong")
+                }
+                .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+            .padding(.bottom, 20)
+            .listRowBackground(
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reducedMotion)) { timeline in
+                    let time = timeline.date.timeIntervalSince(origin)
+                    // A repeating phrase with a pause. Never enable a microphone for Setup.
+                    let phrase = max(0, sin(time * 1.65))
+                    let syllables = 0.8 + 0.2 * sin(time * 13)
+                    let level = VoiceGlow(sensitivity: sensitivity).level(decibels: -56 + 47 * phrase * syllables)
+                    PhoneGlowCanvas(frame: GlowFrame(time: time, level: level, presence: 1,
+                        processing: 0, wavePresence: 0, processingTime: 0, reducedMotion: reducedMotion))
+                }
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .allowsHitTesting(false).accessibilityHidden(true)
+            )
+        } footer: {
+            Text(reducedMotion ? "The light stays still while Reduce Motion is on." :
+                "The preview simulates speech. This changes how the red light responds to your voice.")
         }
     }
 }

@@ -19,7 +19,7 @@ struct DictationPanel: View {
     @State private var releasedAt = Date()
     @State private var insertedAt = Date()
     @State private var releaseLevel = 0.0
-    @State private var envelope = LevelEnvelope()
+    @State private var envelope = VoiceGlow.envelope()
 
     var body: some View {
         GeometryReader { geometry in
@@ -27,21 +27,18 @@ struct DictationPanel: View {
         ZStack {
             Color(uiColor: .systemBackground)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reducedMotion)) { timeline in
-                Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
-                    let time = max(0, timeline.date.timeIntervalSince(origin))
-                    let motion = envelope.motionTime(at: time)
-                    let releaseTime = phase == .finishing || inserted ? (reducedMotion ? 0.35 : max(0, timeline.date.timeIntervalSince(releasedAt))) : 0
-                    let frame = GlowFrame(time: motion,
-                        level: phase == .finishing || inserted ? releaseLevel * (1 - GlowFrame.easeOut(releaseTime / 0.35)) : envelope.value(at: time),
-                        presence: reducedMotion ? 1 : GlowFrame.easeOut(time / 0.5),
-                        processing: phase == .finishing || inserted ? GlowFrame.easeInOut(releaseTime / 0.18) : 0,
-                        wavePresence: phase == .finishing || inserted ? GlowFrame.easeInOut(releaseTime / 0.25) : 0,
-                        processingTime: releaseTime, opacity: inserted ? 1 - GlowFrame.easeInOut(timeline.date.timeIntervalSince(insertedAt) / 0.7) : 1, reducedMotion: reducedMotion)
-                    // Adapt the original renderer to the keyboard's shorter canvas.
-                    var scaled = context
-                    scaled.translateBy(x: 0, y: -size.height * 0.45)
-                    GlowRenderer.draw(in: scaled, size: CGSize(width: size.width, height: size.height * 1.45), frame: frame)
-                }
+                let time = max(0, timeline.date.timeIntervalSince(origin))
+                let cooling = phase == .finishing || inserted
+                let releaseTime = cooling ? (reducedMotion ? 0.35 : max(0, timeline.date.timeIntervalSince(releasedAt))) : 0
+                let strength = cooling ? releaseLevel * (1 - GlowFrame.easeOut(releaseTime / 0.35)) : envelope.value(at: time)
+                let frame = GlowFrame(time: envelope.motionTime(at: time), level: strength,
+                    presence: reducedMotion ? 1 : GlowFrame.easeOut(time / 0.5),
+                    processing: cooling ? GlowFrame.easeInOut(releaseTime / 0.18) : 0,
+                    wavePresence: cooling ? GlowFrame.easeInOut(releaseTime / 0.25) : 0,
+                    processingTime: releaseTime,
+                    opacity: inserted ? 1 - GlowFrame.easeInOut(timeline.date.timeIntervalSince(insertedAt) / 0.7) : 1,
+                    reducedMotion: reducedMotion)
+                PhoneGlowCanvas(frame: frame)
             }.accessibilityHidden(true).allowsHitTesting(false)
         VStack(spacing: compact ? 6 : 12) {
             HStack {
@@ -68,13 +65,29 @@ struct DictationPanel: View {
         }.frame(maxWidth: .infinity)
         }
             .onChange(of: level, initial: true) { _, value in
-                // Suppress the noise floor without affecting recorded samples.
-                let speech = min(1, max(0, (value - 0.18) / 0.74))
-                envelope.update(speech, at: Date().timeIntervalSince(origin))
+                envelope.update(value, at: Date().timeIntervalSince(origin))
             }
             .onChange(of: inserted) { _, value in if value { insertedAt = Date() } }
             .onChange(of: phase, initial: true) { _, value in
                 if value == .finishing { releasedAt = Date(); releaseLevel = envelope.value(at: Date().timeIntervalSince(origin)) }
             }
+    }
+}
+
+/// The settings preview and both recording surfaces use the same light.
+struct PhoneGlowCanvas: View {
+    let frame: GlowFrame
+
+    var body: some View {
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+            var light = frame
+            let response = frame.reducedMotion ? 0 : 1 - frame.processing
+            // Keep the original still and blue endpoints. While listening,
+            // let loud syllables lift and brighten the glow together.
+            light.intensity += (VoiceGlow.intensity(level: frame.level) - light.intensity) * response
+            let height = size.height * (1.45 + 0.7 * frame.level * response)
+            context.translateBy(x: 0, y: size.height - height)
+            GlowRenderer.draw(in: context, size: CGSize(width: size.width, height: height), frame: light)
+        }
     }
 }

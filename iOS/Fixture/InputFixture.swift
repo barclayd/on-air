@@ -2,6 +2,7 @@ import SwiftUI
 import AVFAudio
 import OnAirCore
 import OnAirSession
+import OnAirVisuals
 
 /// Separate simulator-only fixture; never embedded in the distributable app.
 @main
@@ -33,6 +34,7 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     var stops = 0
     var startupError: Error?
     var simulateSpeech = false
+    var phraseStart: Date?
     private var heartbeat: Task<Void, Never>?
     func start(collecting: Bool) throws {
         starts += 1
@@ -52,7 +54,7 @@ private struct SyntheticAudioTap: @unchecked Sendable {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled, running else { return }
                 if simulateSpeech {
-                    let t = Date().timeIntervalSince(start)
+                    let t = max(0, Date().timeIntervalSince(phraseStart ?? start))
                     let phrase = t.truncatingRemainder(dividingBy: 5)
                     let gain = phrase < 3.2 ? min(1, phrase) * (0.12 + 0.11 * sin(13 * t)) : 0
                     let samples = buffer.floatChannelData![0]
@@ -402,7 +404,11 @@ extension FixtureScreen {
             let store = try SessionStore(directory: directory)
             defer { try? FileManager.default.removeItem(at: directory) }
             let capture = FixtureCapture(); let client = FixtureTranscriber()
-            let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+            let name = UUID().uuidString
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            capture.simulateSpeech = preview
+            let session = SessionCoordinator(store: store, capture: capture, defaults: defaults, defaultMode: .low,
                 makeTranscriber: { _ in client }, validateKey: {},
                 microphonePermission: { true }, systemIntegration: false)
             defer { session.turnOff() }
@@ -420,8 +426,12 @@ extension FixtureScreen {
             try await Task.sleep(for: .milliseconds(150))
             guard client.bytes == 0, capture.mailbox.take().pcm.isEmpty else { throw AudioCapture.CaptureError.unavailable }
             let count = preview ? 3 : 20
+            var firstLevel = 0.0
             for n in 1...count {
-                audioStatus = "Keyboard dictation \(n) of \(count) · one audio session"
+                let sensitivity = [0.15, VoiceGlow.defaultSensitivity, 1.0][(n - 1) % 3]
+                defaults.set(sensitivity, forKey: VoiceGlow.preference)
+                audioStatus = preview ? "Glow sensitivity · \(Int((sensitivity * 100).rounded()))%" :
+                    "Keyboard dictation \(n) of \(count) · one audio session"
                 let destination = UUID()
                 try store.publishKeyboardPresence(KeyboardPresence(destinationID: destination))
                 let lease = Task {
@@ -433,8 +443,20 @@ extension FixtureScreen {
                 defer { lease.cancel() }
                 try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
                 try await session.waitForPhase(.recording)
-                if preview { show() }
-                if preview { try await Task.sleep(for: .milliseconds(450)) }
+                if preview {
+                    capture.phraseStart = Date()
+                    for _ in 0..<86 {
+                        show()
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                } else {
+                    // The same constant-level signal should react to a change
+                    // between turns even while the audio engine stays active.
+                    if n == 1 { firstLevel = session.state.level }
+                    if n == 3, firstLevel <= 0 || session.state.level < 2 * firstLevel {
+                        throw AudioCapture.CaptureError.unavailable
+                    }
+                }
                 let staleStart = SessionCommand(action: .start, snapshot: session.state, destinationID: destination)
                 try store.enqueue(SessionCommand(action: .finish, snapshot: session.state))
                 try await session.waitForPhase(.finishing)
