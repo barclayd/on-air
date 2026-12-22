@@ -1,7 +1,7 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
-    @MainActor func testPlaybackModeFollowsCaptureAndReleasesOnRestoreFailure() {
+    @MainActor func testDuckingFollowsCaptureAndReleasesOnRestoreFailure() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-playback"]
         app.launch()

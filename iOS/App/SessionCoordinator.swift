@@ -380,8 +380,10 @@ final class SessionCoordinator: ObservableObject {
         }
     }
     private func endCapture() {
+        let wasDucking = capture.isDucking
         if wantsReady { capture.setCollecting(false) }
         else { capture.stop() }
+        if wasDucking && !capture.isDucking { diagnostics?.record(.app, .duckingEnded) }
     }
 
     func cancel(expectedTurn: UUID? = nil) {
@@ -519,6 +521,10 @@ final class SessionCoordinator: ObservableObject {
         if state.phase != .finishing { state.recoveryID = nil }
         if lastLoggedPhase != state.phase {
             lastLoggedPhase = state.phase
+            if state.phase == .recording {
+                diagnostics?.record(.app, capture.isDucking ? .duckingEnabled : .duckingUnavailable)
+                if capture.echoCancelled { diagnostics?.record(.app, .echoCancellationEnabled) }
+            }
             if let event = SessionDiagnostics.Event(rawValue: state.phase.rawValue) {
                 let starting = state.phase == .ready || state.phase == .recording
                 diagnostics?.record(.app, event, since: starting ? captureRequestedAt : nil)

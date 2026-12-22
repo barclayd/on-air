@@ -35,22 +35,23 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     var startupError: Error?
     var simulateSpeech = false
     var phraseStart: Date?
-    // Exercise the real category and mode APIs without activating the session
+    // Exercise the real audio session options without activating the session
     // or opening a microphone. The input tap still uses synthetic samples.
     var inactiveSession: AVAudioSession?
-    var mode: AVAudioSession.Mode = .default
-    var rejectedMode: AVAudioSession.Mode?
+    var isDucking = false
+    let echoCancelled = false
+    var rejectedDucking: Bool?
     private var heartbeat: Task<Void, Never>?
-    func setMode(_ mode: AVAudioSession.Mode) throws {
-        if mode == rejectedMode { throw AudioCapture.CaptureError.unavailable }
-        try inactiveSession?.setMode(mode)
-        self.mode = inactiveSession?.mode ?? mode
+    func setDucking(_ enabled: Bool) throws {
+        if enabled == rejectedDucking { throw AudioCapture.CaptureError.unavailable }
+        if let inactiveSession { try AudioCapture.setDucking(enabled, on: inactiveSession) }
+        isDucking = inactiveSession?.categoryOptions.contains(.duckOthers) ?? enabled
     }
     func start(collecting: Bool) throws {
         starts += 1
         if let startupError { throw startupError }
         if let inactiveSession { try AudioCapture.configure(inactiveSession, collecting: collecting) }
-        mode = inactiveSession?.mode ?? (collecting ? .measurement : .default)
+        isDucking = inactiveSession?.categoryOptions.contains(.duckOthers) ?? collecting
         running = true; mailbox.gate(collecting)
         let input = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false)!
@@ -76,7 +77,7 @@ private struct SyntheticAudioTap: @unchecked Sendable {
             }
         }
     }
-    func stop() { stops += 1; running = false; heartbeat?.cancel(); heartbeat = nil; mailbox.gate(false) }
+    func stop() { stops += 1; isDucking = false; running = false; heartbeat?.cancel(); heartbeat = nil; mailbox.gate(false) }
 }
 
 @MainActor private final class FixtureTranscriber: Transcribing {
@@ -280,6 +281,9 @@ extension FixtureScreen {
             let capture = FixtureCapture(), client = FixtureTranscriber()
             let audio = AVAudioSession.sharedInstance()
             capture.inactiveSession = audio
+            // A cold start from a system control records immediately.
+            try AudioCapture.configure(audio, collecting: true)
+            guard audio.mode == .default, audio.categoryOptions.contains([.mixWithOthers, .duckOthers]) else { return }
             let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
                 makeTranscriber: { _ in client }, validateKey: {},
                 microphonePermission: { true }, systemIntegration: false)
@@ -293,11 +297,11 @@ extension FixtureScreen {
             for action in [End.done, .cancel, .lock] {
                 await session.startDictation()
                 try await session.waitForPhase(.recording)
-                guard audio.mode == .measurement else { return }
+                guard audio.mode == .default, audio.categoryOptions.contains(.duckOthers) else { return }
                 switch action {
                 case .done:
                     session.finish()
-                    guard session.state.phase == .finishing, audio.mode == .default else { return }
+                    guard session.state.phase == .finishing, !audio.categoryOptions.contains(.duckOthers) else { return }
                     for _ in 0..<40 where client.result == nil { try await Task.sleep(for: .milliseconds(25)) }
                     client.complete()
                 case .cancel:
@@ -306,17 +310,19 @@ extension FixtureScreen {
                     NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
                 }
                 try await session.waitForPhase(.ready)
-                guard audio.mode == .default, capture.running else { return }
+                guard !audio.categoryOptions.contains(.duckOthers), audio.categoryOptions.contains(.mixWithOthers), capture.running else { return }
             }
+            let report = await session.diagnostics?.report() ?? ""
+            guard report.contains("duckingEnabled"), report.contains("duckingEnded") else { return }
 
-            // If changing mode is unavailable, preserve speech on the way in
+            // If changing ducking is unavailable, preserve speech on the way in
             // and release the microphone on the way out.
-            capture.rejectedMode = .measurement
+            capture.rejectedDucking = true
             await session.startDictation()
             try await session.waitForPhase(.recording)
-            guard audio.mode == .default, client.bytes > 0 else { return }
+            guard !audio.categoryOptions.contains(.duckOthers), client.bytes > 0 else { return }
             session.cancel()
-            capture.rejectedMode = .default
+            capture.rejectedDucking = false
             await session.startDictation()
             try await session.waitForPhase(.recording)
             session.finish()
@@ -427,7 +433,7 @@ extension FixtureScreen {
                     try await Task.sleep(for: .milliseconds(25))
                 }
                 session.finish()
-                guard capture.mode == .default else { throw AudioCapture.CaptureError.unavailable }
+                guard !capture.isDucking else { throw AudioCapture.CaptureError.unavailable }
                 if scenario == .cancelled {
                     try await Task.sleep(for: .milliseconds(150))
                     session.cancel()
@@ -503,9 +509,9 @@ extension FixtureScreen {
             func show() {
                 keyboard.fullAccess = true; keyboard.state = session.state
                 phase = session.state.phase; startedAt = session.state.startedAt
-                let mode = capture.mode == .measurement ? "Measurement" : "Default"
+                let ducking = capture.isDucking ? "On" : "Off"
                 let glow = Int((defaults.double(forKey: VoiceGlow.preference) * 100).rounded())
-                audioStatus = "Audio mode · \(mode)" + (glow > 0 ? "   ·   Glow \(glow)%" : "")
+                audioStatus = "Ducking · \(ducking)" + (glow > 0 ? "   ·   Glow \(glow)%" : "")
             }
             await session.activateReady()
             try await session.waitForPhase(.ready)
@@ -534,7 +540,7 @@ extension FixtureScreen {
                 defer { lease.cancel() }
                 try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
                 try await session.waitForPhase(.recording)
-                guard capture.mode == .measurement else { throw AudioCapture.CaptureError.unavailable }
+                guard capture.isDucking else { throw AudioCapture.CaptureError.unavailable }
                 if preview {
                     capture.phraseStart = Date()
                     for _ in 0..<86 {
@@ -555,7 +561,7 @@ extension FixtureScreen {
                 if preview { show() }
                 let bytesAtDone = client.bytes
                 try await Task.sleep(for: .milliseconds(preview ? 1_400 : 75))
-                guard capture.mode == .default, capture.running, client.bytes == bytesAtDone, capture.mailbox.take().pcm.isEmpty,
+                guard !capture.isDucking, capture.running, client.bytes == bytesAtDone, capture.mailbox.take().pcm.isEmpty,
                       !staleStart.applies(to: session.state), client.result != nil else { throw AudioCapture.CaptureError.unavailable }
                 client.complete()
                 try await session.waitForPhase(.ready)
@@ -626,7 +632,7 @@ extension FixtureScreen {
             try await session.waitForPhase(.recording)
             try store.clearKeyboardPresence(destinationID: destination)
             try await session.waitForPhase(.ready)
-            guard capture.mode == .default else { throw AudioCapture.CaptureError.unavailable }
+            guard !capture.isDucking else { throw AudioCapture.CaptureError.unavailable }
             NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
             try await Task.sleep(for: .milliseconds(100))
             guard capture.running, session.state.phase == .ready, capture.starts == 1 else { throw AudioCapture.CaptureError.unavailable }

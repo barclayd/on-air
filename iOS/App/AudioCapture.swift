@@ -7,20 +7,22 @@ protocol AudioCapturing: AnyObject {
     var mailbox: AudioMailbox { get }
     var running: Bool { get }
     func start(collecting: Bool) throws
-    func setMode(_ mode: AVAudioSession.Mode) throws
+    var isDucking: Bool { get }
+    var echoCancelled: Bool { get }
+    func setDucking(_ enabled: Bool) throws
     func stop()
 }
 
 extension AudioCapturing {
-    // Measurement mode also lowers playback from other apps. Tie it to
-    // sample collection, since the keyboard keeps its engine running when idle.
+    // The keyboard keeps its engine running between turns. Lower other
+    // audio before opening the gate and close the gate before restoring it.
     func setCollecting(_ collecting: Bool) {
         if !collecting { mailbox.gate(false) }
         guard running else { return }
         do {
-            try setMode(collecting ? .measurement : .default)
+            try setDucking(collecting)
         } catch {
-            // Recording can use the default mode. If playback can't be
+            // Recording can continue if ducking is unavailable. If playback can't be
             // restored, release the session and finish with the captured PCM.
             if !collecting { stop(); return }
         }
@@ -45,16 +47,40 @@ final class AudioCapture: AudioCapturing {
         return options
     }
 
-    func setMode(_ mode: AVAudioSession.Mode) throws {
-        let session = AVAudioSession.sharedInstance()
-        guard ownsSession, session.mode != mode else { return }
-        try session.setMode(mode)
-        guard session.mode == mode else { throw CaptureError.unavailable }
+    var isDucking: Bool {
+        ownsSession && AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers)
+    }
+    var echoCancelled: Bool {
+        if #available(iOS 18.2, *), ownsSession {
+            return AVAudioSession.sharedInstance().isEchoCancelledInputEnabled
+        }
+        return false
+    }
+    func setDucking(_ enabled: Bool) throws {
+        guard ownsSession else { throw CaptureError.unavailable }
+        try Self.setDucking(enabled, on: .sharedInstance())
+    }
+
+    static func setDucking(_ enabled: Bool, on session: AVAudioSession) throws {
+        var options = session.categoryOptions
+        guard options.contains(.duckOthers) != enabled else { return }
+        if enabled { options.insert(.duckOthers) }
+        else { options.remove(.duckOthers) }
+        // Preserve the active route and mixing when the temporary request ends.
+        options.insert(.mixWithOthers)
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        guard session.categoryOptions.contains(.duckOthers) == enabled else { throw CaptureError.unavailable }
     }
 
     static func configure(_ session: AVAudioSession, collecting: Bool) throws {
-        try session.setCategory(.playAndRecord, mode: collecting ? .measurement : .default,
-            options: options(for: session.currentRoute.outputs.map(\.portType)))
+        var options = options(for: session.currentRoute.outputs.map(\.portType))
+        if collecting { options.insert(.duckOthers) }
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        // The built-in speaker's echo canceller requires default mode. Its
+        // availability varies by device, and iOS may decline the preference.
+        if #available(iOS 18.2, *), session.isEchoCancelledInputAvailable {
+            try? session.setPrefersEchoCancelledInput(true)
+        }
     }
 
     func start(collecting: Bool) throws {
