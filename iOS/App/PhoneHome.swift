@@ -42,9 +42,13 @@ struct PhoneHome: View {
                 if let issue = coordinator.state.issue {
                     Section {
                         Text(issue).foregroundStyle(.secondary)
-                        if coordinator.state.canRetry { Button("Retry transcription") { coordinator.retry() } }
-                        else if coordinator.microphoneGranted && hasKey && coordinator.state.phase == .failed {
-                            Button("Try microphone again") { Task { await coordinator.activateReady() } }
+                        if coordinator.microphoneGranted && hasKey && !practiceFocused {
+                            if coordinator.state.phase == .ready ||
+                                (coordinator.state.phase == .failed && coordinator.state.turnID != nil && coordinator.state.destinationID == nil) {
+                                Button("Record again", systemImage: "mic.fill") { Task { await coordinator.startDictation() } }
+                            } else if coordinator.state.phase == .failed {
+                                Button("Reconnect microphone") { Task { await coordinator.activateReady() } }
+                            }
                         }
                     }
                 }
@@ -145,7 +149,7 @@ struct PhoneSetup: View {
                     Text("Review recent timings and errors on this iPhone. Sharing is optional. Audio, dictated and typed text, and credentials are excluded.")
                 }
                 Section("Privacy") {
-                    Text("To avoid opening On Air for every dictation, iOS microphone access stays active in the background. The microphone indicator remains visible. Idle audio is discarded immediately; only active dictations are sent directly to OpenAI. Dismiss On Air’s Live Activity or close On Air to release the microphone. Failed audio stays only in memory for up to five minutes so you can retry. Completed text is briefly saved in a protected, backup-excluded shared file for keyboard delivery; it expires after five minutes and is deleted when consumed or when the app next runs after expiry. No audio files or dictation history are saved. No analytics are collected.")
+                    Text("To avoid opening On Air for every dictation, iOS microphone access stays active in the background. The microphone indicator remains visible. Idle audio is discarded immediately; only active dictations are sent directly to OpenAI. Dismiss On Air’s Live Activity or close On Air to release the microphone. On brief connection failures, On Air can make up to two more requests while you stay in place. Audio is discarded when the dictation ends. Completed text is briefly saved in a protected, backup-excluded shared file for keyboard delivery; it expires after five minutes and is deleted when consumed or when the app next runs after expiry. No audio files or dictation history are saved. No analytics are collected.")
                     Link("OpenAI data controls", destination: URL(string: "https://platform.openai.com/docs/guides/your-data")!)
                 }
             }.navigationTitle("Set up On Air").navigationBarTitleDisplayMode(.inline)

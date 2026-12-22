@@ -5,7 +5,7 @@ final class PhoneUITests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-models"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Astra, file retry and live dictation shared one session"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Astra, file and live dictation shared one session"].waitForExistence(timeout: 20))
     }
 
     @MainActor func testDictationSettingsRememberAstraThinkingAndLiveDelay() {
@@ -95,11 +95,24 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Network retries bounded and destination checked"].waitForExistence(timeout: 35))
     }
 
-    @MainActor func testStoppedEngineRecoversAndRetainsRecordedAudioForRetry() {
+    @MainActor func testStoppedEngineRecoversWithFreshAudio() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-engine-loss"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Stopped engine recovered and audio retried"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Stopped engine recovered with fresh audio"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testRecordAgainStartsListeningAfterNoSpeech() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--empty-turn", "--compact-voice-panel"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["No speech detected"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Retry transcription"].exists)
+        XCTAssertFalse(app.staticTexts["Dictation paused"].exists)
+        XCTAssertTrue(app.buttons["Record again"].isHittable)
+        app.buttons["Record again"].tap()
+        XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Finish dictation"].isHittable)
     }
 
     @MainActor func testCompactKeyboardKeepsDoneInsidePanel() {

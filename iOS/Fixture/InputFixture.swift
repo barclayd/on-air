@@ -89,7 +89,7 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     func cancel() { result?.resume(throwing: CancellationError()); result = nil }
     func shutdown() { cancel() }
     func complete() { result?.resume(returning: "Synthetic dictation"); result = nil }
-    func fail() { result?.resume(throwing: NSError(domain: "FixtureNetwork", code: 1)); result = nil }
+    func fail() { result?.resume(throwing: TranscriptionError.noAudio); result = nil }
 }
 
 struct FixtureScreen: View {
@@ -229,8 +229,13 @@ struct FixtureScreen: View {
                 }
                 keyboard.fullAccess = true
                 keyboard.state.microphoneAuthorized = true
+                if ProcessInfo.processInfo.arguments.contains("--empty-turn") {
+                    phase = .ready
+                    keyboard.state.issue = "No speech detected"
+                }
                 keyboard.send = { action in
                     switch action {
+                    case .start: keyboard.state.issue = nil; startedAt = Date(); phase = .recording
                     case .finish: phase = .finishing
                     case .cancel, .turnOff: phase = .off
                     default: break
@@ -282,19 +287,22 @@ extension FixtureScreen {
                   astra.retriedBytes.count == 3, Set(astra.retriedBytes).count == 1,
                   astra.retriedBytes[0] >= 4_800 else { return }
 
-            // A manual retry can use another model if the key lacks Astra access.
+            // A rejected recording must not block the next model or be resent.
             session.selectMode(.astra)
             guard let standard = clients[.astra] else { return }
             standard.retryFailures = [.rejected("403")]
             await session.startDictation()
             try await session.waitForPhase(.recording)
             session.finish()
-            try await session.waitForPhase(.failed)
-            guard session.state.canRetry, standard.retriedBytes.count == 1 else { return }
-            session.selectModel(.file)
-            session.retry()
             try await session.waitForPhase(.ready)
-            guard clients[.file]?.retriedBytes == standard.retriedBytes, store.result() != nil else { return }
+            guard session.state.issue != nil, standard.retriedBytes.count == 1 else { return }
+            session.selectModel(.file)
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            guard session.state.issue == nil, clients[.file]?.retriedBytes.isEmpty == true else { return }
+            session.finish()
+            try await session.waitForPhase(.ready)
+            guard clients[.file]?.retriedBytes.count == 1, store.result() != nil else { return }
 
             session.selectMode(.xhigh)
             await session.startDictation()
@@ -306,7 +314,7 @@ extension FixtureScreen {
             try await session.waitForPhase(.ready)
             guard live.retriedBytes.isEmpty, store.result() != nil, capture.starts == 1,
                   DictationMode.load(defaults) == .xhigh else { return }
-            audioStatus = "Astra, file retry and live dictation shared one session"
+            audioStatus = "Astra, file and live dictation shared one session"
         } catch { audioStatus = "Model switching failed" }
     }
 
@@ -357,8 +365,8 @@ extension FixtureScreen {
                 guard client.retriedBytes.count == expectedCount, client.bytes > 0,
                       client.retriedBytes.allSatisfy({ $0 == client.bytes }),
                       session.state.recoveryID == nil,
-                      session.state.phase == (success || stopped ? .ready : .failed),
-                      session.state.canRetry == (!success && !stopped),
+                      session.state.phase == .ready,
+                      (session.state.issue != nil) == (!success && !stopped),
                       (store.result() != nil) == success else {
                     audioStatus = "Network failure \(scenario) · \(session.state.phase.rawValue) · \(client.retriedBytes.count) retries"
                     return
@@ -382,7 +390,6 @@ extension FixtureScreen {
             try await session.waitForPhase(.ready)
             capture.stop()
             try await session.waitForPhase(.failed)
-            guard !session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
             await session.activateReady()
             try await session.waitForPhase(.ready)
             await session.startDictation()
@@ -390,11 +397,14 @@ extension FixtureScreen {
             try await Task.sleep(for: .milliseconds(200))
             capture.stop()
             try await session.waitForPhase(.failed)
-            guard session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
-            session.retry()
-            try await session.waitForPhase(.off)
-            guard capture.starts == 2, store.result() != nil else { throw AudioCapture.CaptureError.unavailable }
-            audioStatus = "Stopped engine recovered and audio retried"
+            let oldTurn = session.state.turnID
+            await session.activateReady()
+            try await session.waitForPhase(.ready)
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            guard capture.starts == 3, session.state.turnID != oldTurn, store.result() == nil,
+                  client.retriedBytes.isEmpty else { throw AudioCapture.CaptureError.unavailable }
+            audioStatus = "Stopped engine recovered with fresh audio"
         } catch { audioStatus = "Engine recovery failed" }
     }
 
@@ -498,15 +508,33 @@ extension FixtureScreen {
                     if client.result != nil { break }
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                client.fail(); try await session.waitForPhase(.failed)
-                guard session.state.canRetry, capture.running else { throw AudioCapture.CaptureError.unavailable }
-                await session.activateReady() // Foreground refresh must not discard retry audio.
-                guard session.state.phase == .failed, session.state.canRetry else { throw AudioCapture.CaptureError.unavailable }
-                try store.enqueue(SessionCommand(action: .retry, snapshot: session.state))
+                let oldTurn = session.state.turnID
+                let staleCancel = SessionCommand(action: .cancel, snapshot: session.state)
+                client.fail()
                 try await session.waitForPhase(.ready)
-                guard capture.starts == 1, store.result() != nil else { throw AudioCapture.CaptureError.unavailable }
-                try store.consume(session.state.turnID!)
+                guard session.state.issue == "No speech detected", session.state.turnID == nil,
+                      session.state.destinationID == nil, !staleCancel.applies(to: session.state),
+                      capture.running, store.result() == nil else { throw AudioCapture.CaptureError.unavailable }
                 lease.cancel(); try store.clearKeyboardPresence(destinationID: destination)
+                let idleBytes = client.bytes
+                try await Task.sleep(for: .milliseconds(200))
+                guard client.bytes == idleBytes, client.retriedBytes.isEmpty,
+                      session.state.phase == .ready else { throw AudioCapture.CaptureError.unavailable }
+                let next = UUID()
+                try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: next),
+                                  renewPresence: true)
+                try await session.waitForPhase(.recording)
+                guard session.state.turnID != oldTurn, session.state.issue == nil,
+                      session.state.destinationID == next, client.bytes > idleBytes else {
+                    throw AudioCapture.CaptureError.unavailable
+                }
+                session.finish()
+                for _ in 0..<40 where client.result == nil { try await Task.sleep(for: .milliseconds(25)) }
+                client.complete(); try await session.waitForPhase(.ready)
+                guard capture.starts == 1, store.result()?.destinationID == next,
+                      client.retriedBytes.isEmpty else { throw AudioCapture.CaptureError.unavailable }
+                try store.consume(session.state.turnID!)
+                try store.clearKeyboardPresence(destinationID: next)
             }
             // Disappearing keyboards cancel only the current turn. Reuse survives
             // locking, while explicit native session termination releases hardware.
@@ -575,11 +603,13 @@ private struct KeyboardHost: View {
                 let store = try SessionStore.appGroup()
                 let capture = FixtureCapture(), client = FixtureTranscriber()
                 capture.simulateSpeech = true
+                let emptyTurns = ProcessInfo.processInfo.arguments.contains("--empty-turns")
+                if emptyTurns { client.retryFailures = [.noAudio, .noAudio] }
                 if ProcessInfo.processInfo.arguments.contains("--drop-connection") {
                     client.finishFailure = .connection
                     client.retryFailures = [.timeout]
                 }
-                let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
+                let session = SessionCoordinator(store: store, capture: capture, defaultMode: emptyTurns ? .astraThinking : .low,
                     makeTranscriber: { _ in client }, validateKey: {},
                     microphonePermission: { true }, systemIntegration: false)
                 defer { session.turnOff() }

@@ -9,7 +9,7 @@ public enum SessionPhase: String, Codable, Sendable {
         case .starting: "Starting"
         case .recording: "Listening"
         case .finishing: "Transcribing"
-        case .failed: "Dictation paused"
+        case .failed: "Microphone unavailable"
         }
     }
 }
@@ -31,7 +31,6 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public var startedAt: Date?
     public var level: Double = 0
     public var issue: String?
-    public var canRetry = false
 
     public init(sessionID: UUID = UUID(), now: Date = Date()) {
         self.sessionID = sessionID; updatedAt = now
@@ -42,7 +41,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public func keyboardPresentation(at now: Date = Date()) -> SessionSnapshot {
         guard !isLive(at: now), phase != .off, phase != .failed else { return self }
         var result = self
-        result.phase = .failed; result.level = 0; result.canRetry = false
+        result.phase = .failed; result.level = 0
         result.issue = "Open On Air to reconnect the microphone, then return here."
         return result
     }
@@ -58,7 +57,7 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
 }
 
 public enum SessionAction: String, Codable, Sendable {
-    case start, finish, cancel, turnOff, retry
+    case start, finish, cancel, turnOff
 }
 
 public struct SessionCommand: Codable, Sendable {
@@ -89,7 +88,6 @@ public struct SessionCommand: Codable, Sendable {
         case .finish: return turnID != nil && turnID == state.turnID && state.phase == .recording
         case .cancel: return turnID != nil && turnID == state.turnID
         case .turnOff: return turnID == state.turnID
-        case .retry: return turnID == state.turnID && state.phase == .failed && state.canRetry
         }
     }
 }

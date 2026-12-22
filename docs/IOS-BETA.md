@@ -40,7 +40,7 @@ and Extra high delay. **GPT Transcribe** uses the complete recording. On Air
 remembers the selected model, Live delay and Astra switch on this device.
 The keyboard, Shortcuts and Control Centre all use this choice. Change it
 between dictations. If the key lacks access to a model, choose another in
-Setup and tap **Retry transcription** while the recording is still available.
+Setup before recording again.
 
 ## Tuning the red light
 
@@ -68,19 +68,19 @@ the keyboard or changing fields prevents further automatic requests. Direct
 app dictation requires the app to be active. Cancellation and locking discard
 the turn. A completed result still passes the normal insertion checks.
 
-There is no on-disk audio queue. If the connection stays down, use **Retry
-transcription** while the app still holds the recording (up to five minutes).
-A manual retry is a single request. Unavailable credentials, rate limits,
-empty audio and local storage errors do not trigger automatic replay.
+Once a dictation ends, On Air discards its audio. If there is no speech or
+the automatic attempts fail, tap **Record again** to start a new recording.
+Switching away and selecting On Air again also starts fresh with a ready
+microphone. Neither action resubmits the previous recording. Unavailable
+credentials, rate limits, empty audio and storage errors never trigger replay.
 
 ## Troubleshooting the beta
 
 The **Allow microphone access** button in On Air is the only way the app
 requests microphone consent. Returning from the keyboard does not trigger the
 permission dialog. Full Access is a separate iOS keyboard setting. If the
-microphone stops unexpectedly, open On Air. **Retry transcription** uses the
-audio already captured when available. **Try microphone again** restarts the
-session when no audio could be saved.
+microphone stops unexpectedly, open On Air to reconnect it, then return
+to your message and select the keyboard again.
 
 After a stall or crash, reopen On Air and choose **Setup → Dictation
 diagnostics → Share report**. Review the report before sharing and include a
@@ -125,7 +125,7 @@ handoff and iOS's native return control; no private app-launch or auto-return AP
 is used. An established session has no handoff expiry and is reused after Done,
 keyboard changes and locking. Background resumption, routes, battery impact and
 cross-app insertion still need physical-device checks. Active dictations and
-private result/retry retention keep their existing bounds.
+completed transcript delivery are each limited to five minutes.
 
 The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
@@ -180,7 +180,12 @@ scheduling, a real audio route, a live API request or a third-party host.
 Add `--drop-connection` to `--host-keyboard` to simulate a live disconnect,
 a timeout on the first file request and recovery on the second. Confirm one
 insertion and a return to typing. Change the field during Reconnecting and
-verify that the keyboard offers manual retry instead of sending again.
+verify that the keyboard stops automatic recovery and offers **Record again**.
+
+Launch the host with `--host-keyboard --empty-turns` to simulate two recordings
+with no speech detected. Choose On Air, tap Done, then **Record again**. After
+the second Done, switch away and select On Air again. Both paths must start a
+fresh turn and only the third recording should insert text.
 
 On a clean simulator, open a built-in Messages sample conversation and focus
 the composer. Launch the fixture with both `--host-keyboard --test-other-host`
@@ -224,6 +229,6 @@ an upload alone does not establish internal tester access.
 
 Completed text uses a protected, backup-excluded App Group file for delivery.
 It expires after five minutes and is deleted when consumed or on the next
-execution after expiry. Raw audio is never written to disk. Failed audio is
-retained only in memory for up to five minutes for retry. Ordinary
+execution after expiry. Raw audio is never written to disk. Audio is released
+after completion, cancellation or terminal failure. Ordinary
 typed text and surrounding field content are not sent to the app or OpenAI.
