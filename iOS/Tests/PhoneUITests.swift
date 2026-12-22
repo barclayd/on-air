@@ -22,6 +22,7 @@ final class PhoneUITests: XCTestCase {
         let delay = app.descendants(matching: .any)["settings.live-delay"].firstMatch
         func toggleThinking() {
             // SwiftUI exposes the entire row as the switch. Tap the trailing control.
+            XCTAssertTrue(thinking.wait(for: \.isHittable, toEqual: true, timeout: 5))
             thinking.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         }
         func openSetup() {
@@ -29,6 +30,14 @@ final class PhoneUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Setup"].waitForExistence(timeout: 10))
             app.buttons["Setup"].tap()
             XCTAssertTrue(model.waitForExistence(timeout: 5))
+            // Leave space for the row below the picker when its content
+            // changes on a short screen, including the Duo's outer display.
+            if app.frame.height < 750 {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+                XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            }
         }
         openSetup()
         XCTAssertTrue(model.label.contains("GPT-6.3 Astra"))
@@ -69,6 +78,7 @@ final class PhoneUITests: XCTestCase {
             let slider = app.sliders["settings.glow"]
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             if !slider.isHittable { app.swipeUp() }
+            XCTAssertTrue(slider.wait(for: \.isHittable, toEqual: true, timeout: 5))
             return slider
         }
         let slider = openSlider()
@@ -213,7 +223,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Turn microphone off"].exists)
         XCTAssertFalse(app.buttons["Cancel dictation"].exists)
         app.buttons["Simulate insertion"].tap()
-        XCTAssertTrue(app.staticTexts["Inserted"].exists)
+        XCTAssertFalse(app.staticTexts["Inserted"].exists)
         XCTAssertEqual(app.textFields["firstField"].value as? String, "A little less typing.")
         XCTAssertTrue(app.buttons["previewStart"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["Listening"].exists)

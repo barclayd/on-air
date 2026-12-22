@@ -39,19 +39,28 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     // or opening a microphone. The input tap still uses synthetic samples.
     var inactiveSession: AVAudioSession?
     var isDucking = false
-    let echoCancelled = false
+    var voiceProcessing = false
+    var echoCancelled: Bool { voiceProcessing }
+    var voiceConfig = AudioCapture.voiceDucking(false)
     var rejectedDucking: Bool?
     private var heartbeat: Task<Void, Never>?
     func setDucking(_ enabled: Bool) throws {
         if enabled == rejectedDucking { throw AudioCapture.CaptureError.unavailable }
+        if voiceProcessing {
+            voiceConfig = AudioCapture.voiceDucking(enabled)
+            isDucking = voiceConfig.duckingLevel == .max
+            return
+        }
         if let inactiveSession { try AudioCapture.setDucking(enabled, on: inactiveSession) }
         isDucking = inactiveSession?.categoryOptions.contains(.duckOthers) ?? enabled
     }
     func start(collecting: Bool) throws {
         starts += 1
         if let startupError { throw startupError }
-        if let inactiveSession { try AudioCapture.configure(inactiveSession, collecting: collecting) }
-        isDucking = inactiveSession?.categoryOptions.contains(.duckOthers) ?? collecting
+        if let inactiveSession {
+            try AudioCapture.configure(inactiveSession, collecting: collecting, voiceProcessing: voiceProcessing)
+        }
+        try setDucking(collecting)
         running = true; mailbox.gate(collecting)
         let input = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false)!
@@ -135,13 +144,7 @@ struct FixtureScreen: View {
             if phase == .finishing {
                 Button("Simulate insertion") {
                     first += "A little less typing."
-                    keyboard.inserted = true; keyboard.state.phase = .ready
-                    phase = .ready
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(850))
-                        guard phase == .ready else { return }
-                        keyboard.inserted = false; phase = .off
-                    }
+                    phase = .off
                 }
             }
             if phase != .off { Button("Close preview") { phase = .off } }
@@ -274,6 +277,9 @@ extension FixtureScreen {
         defer { try? FileManager.default.removeItem(at: directory) }
         do {
             let speaker = AudioCapture.options(for: [.builtInSpeaker])
+            guard AudioCapture.usesSpeaker(inputs: [.builtInMic], outputs: [.builtInSpeaker]),
+                  !AudioCapture.usesSpeaker(inputs: [.builtInMic], outputs: [.headphones]),
+                  !AudioCapture.usesSpeaker(inputs: [.bluetoothHFP], outputs: [.bluetoothHFP]) else { return }
             guard speaker.contains([.mixWithOthers, .defaultToSpeaker]), !speaker.contains(.duckOthers),
                   !AudioCapture.options(for: [.headphones]).contains(.defaultToSpeaker),
                   !AudioCapture.options(for: [.bluetoothA2DP]).contains(.defaultToSpeaker) else { return }
@@ -284,6 +290,8 @@ extension FixtureScreen {
             // A cold start from a system control records immediately.
             try AudioCapture.configure(audio, collecting: true)
             guard audio.mode == .default, audio.categoryOptions.contains([.mixWithOthers, .duckOthers]) else { return }
+            try AudioCapture.configure(audio, collecting: true, voiceProcessing: true)
+            guard !audio.categoryOptions.contains(.duckOthers) else { return }
             let session = SessionCoordinator(store: store, capture: capture, defaultMode: .low,
                 makeTranscriber: { _ in client }, validateKey: {},
                 microphonePermission: { true }, systemIntegration: false)
@@ -501,7 +509,7 @@ extension FixtureScreen {
             let defaults = UserDefaults(suiteName: name)!
             defer { defaults.removePersistentDomain(forName: name) }
             capture.simulateSpeech = preview
-            if preview { capture.inactiveSession = AVAudioSession.sharedInstance() }
+            capture.voiceProcessing = true
             let session = SessionCoordinator(store: store, capture: capture, defaults: defaults, defaultMode: .low,
                 makeTranscriber: { _ in client }, validateKey: {},
                 microphonePermission: { true }, systemIntegration: false)
@@ -509,7 +517,7 @@ extension FixtureScreen {
             func show() {
                 keyboard.fullAccess = true; keyboard.state = session.state
                 phase = session.state.phase; startedAt = session.state.startedAt
-                let ducking = capture.isDucking ? "On" : "Off"
+                let ducking = capture.isDucking ? "Max" : "Min"
                 let glow = Int((defaults.double(forKey: VoiceGlow.preference) * 100).rounded())
                 audioStatus = "Ducking · \(ducking)" + (glow > 0 ? "   ·   Glow \(glow)%" : "")
             }
@@ -540,7 +548,9 @@ extension FixtureScreen {
                 defer { lease.cancel() }
                 try store.enqueue(SessionCommand(action: .start, snapshot: session.state, destinationID: destination))
                 try await session.waitForPhase(.recording)
-                guard capture.isDucking else { throw AudioCapture.CaptureError.unavailable }
+                guard capture.voiceConfig.duckingLevel == .max, !capture.voiceConfig.enableAdvancedDucking.boolValue else {
+                    throw AudioCapture.CaptureError.unavailable
+                }
                 if preview {
                     capture.phraseStart = Date()
                     for _ in 0..<86 {
@@ -561,7 +571,8 @@ extension FixtureScreen {
                 if preview { show() }
                 let bytesAtDone = client.bytes
                 try await Task.sleep(for: .milliseconds(preview ? 1_400 : 75))
-                guard !capture.isDucking, capture.running, client.bytes == bytesAtDone, capture.mailbox.take().pcm.isEmpty,
+                guard capture.voiceConfig.duckingLevel == .min, capture.running,
+                      client.bytes == bytesAtDone, capture.mailbox.take().pcm.isEmpty,
                       !staleStart.applies(to: session.state), client.result != nil else { throw AudioCapture.CaptureError.unavailable }
                 client.complete()
                 try await session.waitForPhase(.ready)
@@ -569,11 +580,7 @@ extension FixtureScreen {
                 guard store.result()?.destinationID == destination else { throw AudioCapture.CaptureError.unavailable }
                 try store.consume(session.state.turnID!)
                 lease.cancel(); try store.clearKeyboardPresence(destinationID: destination)
-                if preview {
-                    keyboard.inserted = true
-                    try await Task.sleep(for: .milliseconds(700))
-                    keyboard.inserted = false; phase = .off
-                }
+                if preview { phase = .off }
                 try await Task.sleep(for: .milliseconds(100))
                 guard session.state.phase == .ready, capture.starts == 1, capture.stops == 0,
                       client.bytes == bytesAtDone, client.begins == n else { throw AudioCapture.CaptureError.unavailable }

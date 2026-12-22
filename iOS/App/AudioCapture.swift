@@ -9,6 +9,7 @@ protocol AudioCapturing: AnyObject {
     func start(collecting: Bool) throws
     var isDucking: Bool { get }
     var echoCancelled: Bool { get }
+    var voiceProcessing: Bool { get }
     func setDucking(_ enabled: Bool) throws
     func stop()
 }
@@ -47,10 +48,33 @@ final class AudioCapture: AudioCapturing {
         return options
     }
 
+    static func voiceDucking(_ enabled: Bool) -> AVAudioVoiceProcessingOtherAudioDuckingConfiguration {
+        // Apply a steady level for the entire recording, including speech pauses.
+        .init(enableAdvancedDucking: false, duckingLevel: enabled ? .max : .min)
+    }
+
+    static func usesSpeaker(inputs: [AVAudioSession.Port], outputs: [AVAudioSession.Port]) -> Bool {
+        inputs == [.builtInMic] && outputs == [.builtInSpeaker]
+    }
+
+    private static func setVoiceDucking(_ enabled: Bool, on input: AVAudioInputNode) throws {
+        let config = voiceDucking(enabled)
+        input.voiceProcessingOtherAudioDuckingConfiguration = config
+        let actual = input.voiceProcessingOtherAudioDuckingConfiguration
+        guard !actual.enableAdvancedDucking.boolValue, actual.duckingLevel == config.duckingLevel else {
+            throw CaptureError.unavailable
+        }
+    }
+
+    var voiceProcessing: Bool { engine?.inputNode.isVoiceProcessingEnabled == true }
     var isDucking: Bool {
-        ownsSession && AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers)
+        if let input = engine?.inputNode, input.isVoiceProcessingEnabled {
+            return input.voiceProcessingOtherAudioDuckingConfiguration.duckingLevel == .max
+        }
+        return ownsSession && AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers)
     }
     var echoCancelled: Bool {
+        if voiceProcessing { return true }
         if #available(iOS 18.2, *), ownsSession {
             return AVAudioSession.sharedInstance().isEchoCancelledInputEnabled
         }
@@ -58,6 +82,10 @@ final class AudioCapture: AudioCapturing {
     }
     func setDucking(_ enabled: Bool) throws {
         guard ownsSession else { throw CaptureError.unavailable }
+        if let input = engine?.inputNode, input.isVoiceProcessingEnabled {
+            try Self.setVoiceDucking(enabled, on: input)
+            return
+        }
         try Self.setDucking(enabled, on: .sharedInstance())
     }
 
@@ -72,13 +100,13 @@ final class AudioCapture: AudioCapturing {
         guard session.categoryOptions.contains(.duckOthers) == enabled else { throw CaptureError.unavailable }
     }
 
-    static func configure(_ session: AVAudioSession, collecting: Bool) throws {
+    static func configure(_ session: AVAudioSession, collecting: Bool, voiceProcessing: Bool = false) throws {
         var options = options(for: session.currentRoute.outputs.map(\.portType))
-        if collecting { options.insert(.duckOthers) }
+        if !voiceProcessing, collecting { options.insert(.duckOthers) }
         try session.setCategory(.playAndRecord, mode: .default, options: options)
-        // The built-in speaker's echo canceller requires default mode. Its
-        // availability varies by device, and iOS may decline the preference.
-        if #available(iOS 18.2, *), session.isEchoCancelledInputAvailable {
+        // Voice processing has its own echo canceller. Keep the session-based
+        // preference for routes where we use the ordinary input node.
+        if #available(iOS 18.2, *), !voiceProcessing, session.isEchoCancelledInputAvailable {
             try? session.setPrefersEchoCancelledInput(true)
         }
     }
@@ -87,11 +115,16 @@ final class AudioCapture: AudioCapturing {
         if running { setCollecting(collecting); return }
         // Release an engine stopped by an interruption before installing a new tap.
         if engine != nil { stop() }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        try startEngine(collecting: collecting, voiceProcessing: Self.options(for: outputs).contains(.defaultToSpeaker))
+    }
+
+    private func startEngine(collecting: Bool, voiceProcessing: Bool) throws {
         let session = AVAudioSession.sharedInstance()
         var candidate: AVAudioEngine?
         var installedTap = false
         do {
-            try Self.configure(session, collecting: collecting)
+            try Self.configure(session, collecting: collecting, voiceProcessing: voiceProcessing)
             // Keep the playback route's sample rate. Only captured PCM needs 24 kHz.
             try? session.setPreferredIOBufferDuration(0.02)
             try session.setActive(true)
@@ -99,6 +132,16 @@ final class AudioCapture: AudioCapturing {
             let engine = AVAudioEngine()
             candidate = engine
             let input = engine.inputNode
+            if voiceProcessing {
+                let route = session.currentRoute
+                guard Self.usesSpeaker(inputs: route.inputs.map(\.portType), outputs: route.outputs.map(\.portType)) else {
+                    throw CaptureError.unavailable
+                }
+                // Configure once while stopped, before querying formats or
+                // installing the tap. Only the ducking level changes per turn.
+                try input.setVoiceProcessingEnabled(true)
+                input.voiceProcessingOtherAudioDuckingConfiguration = Self.voiceDucking(collecting)
+            }
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0,
                   let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false),
@@ -108,14 +151,31 @@ final class AudioCapture: AudioCapturing {
             input.installTap(onBus: 0, bufferSize: 1024, format: format,
                 block: mailbox.makeTap(converter: converter, output: output))
             installedTap = true
-            engine.prepare(); try engine.start(); self.engine = engine
+            engine.prepare(); try engine.start()
+            if voiceProcessing {
+                guard input.isVoiceProcessingEnabled, session.categoryOptions.contains(.mixWithOthers) else {
+                    throw CaptureError.unavailable
+                }
+                try Self.setVoiceDucking(collecting, on: input)
+            }
+            self.engine = engine
         } catch {
             mailbox.gate(false)
             if installedTap { candidate?.inputNode.removeTap(onBus: 0) }
             candidate?.stop()
+            if candidate?.inputNode.isVoiceProcessingEnabled == true {
+                try? candidate?.inputNode.setVoiceProcessingEnabled(false)
+            }
             _ = mailbox.take()
             if ownsSession { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
             ownsSession = false
+            if voiceProcessing, candidate != nil {
+                // One clean fallback for an unsupported route or engine. Never
+                // repeat a failed permission check or audio session activation.
+                candidate = nil
+                try startEngine(collecting: collecting, voiceProcessing: false)
+                return
+            }
             throw error
         }
     }

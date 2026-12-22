@@ -9,7 +9,6 @@ struct DictationPanel: View {
     var startedAt: Date?
     var cancel: () -> Void
     var finish: () -> Void
-    var inserted = false
     var reduceMotionOverride: Bool? = nil
     var showsCancel = true
     var reconnecting = false
@@ -17,7 +16,6 @@ struct DictationPanel: View {
     private var reducedMotion: Bool { reduceMotionOverride ?? systemReducedMotion }
     @State private var origin = Date()
     @State private var releasedAt = Date()
-    @State private var insertedAt = Date()
     @State private var releaseLevel = 0.0
     @State private var envelope = VoiceGlow.envelope()
 
@@ -28,7 +26,7 @@ struct DictationPanel: View {
             Color(uiColor: .systemBackground)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reducedMotion)) { timeline in
                 let time = max(0, timeline.date.timeIntervalSince(origin))
-                let cooling = phase == .finishing || inserted
+                let cooling = phase == .finishing
                 let releaseTime = cooling ? (reducedMotion ? 0.35 : max(0, timeline.date.timeIntervalSince(releasedAt))) : 0
                 let strength = cooling ? releaseLevel * (1 - GlowFrame.easeOut(releaseTime / 0.35)) : envelope.value(at: time)
                 let frame = GlowFrame(time: envelope.motionTime(at: time), level: strength,
@@ -36,7 +34,6 @@ struct DictationPanel: View {
                     processing: cooling ? GlowFrame.easeInOut(releaseTime / 0.18) : 0,
                     wavePresence: cooling ? GlowFrame.easeInOut(releaseTime / 0.25) : 0,
                     processingTime: releaseTime,
-                    opacity: inserted ? 1 - GlowFrame.easeInOut(timeline.date.timeIntervalSince(insertedAt) / 0.7) : 1,
                     reducedMotion: reducedMotion)
                 PhoneGlowCanvas(frame: frame)
             }.accessibilityHidden(true).allowsHitTesting(false)
@@ -52,12 +49,11 @@ struct DictationPanel: View {
                     .disabled(phase != .recording)
                     .accessibilityLabel("Finish dictation")
             }.controlSize(compact ? .regular : .large)
-                .opacity(inserted ? 0 : 1).allowsHitTesting(!inserted).accessibilityHidden(inserted)
             Spacer(minLength: 0)
-            Image(systemName: inserted ? "checkmark" : phase == .finishing ? "waveform" : "mic.fill")
+            Image(systemName: phase == .finishing ? "waveform" : "mic.fill")
                 .font(.system(size: compact ? 24 : 30, weight: .medium)).frame(height: compact ? 32 : 54).accessibilityHidden(true)
-            Text(inserted ? "Inserted" : reconnecting ? "Reconnecting…" : phase.label).font(.headline).accessibilityAddTraits(.updatesFrequently)
-            if let startedAt, phase == .recording, !inserted {
+            Text(reconnecting ? "Reconnecting…" : phase.label).font(.headline).accessibilityAddTraits(.updatesFrequently)
+            if let startedAt, phase == .recording {
                 Text(startedAt, style: .timer).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -67,7 +63,6 @@ struct DictationPanel: View {
             .onChange(of: level, initial: true) { _, value in
                 envelope.update(value, at: Date().timeIntervalSince(origin))
             }
-            .onChange(of: inserted) { _, value in if value { insertedAt = Date() } }
             .onChange(of: phase, initial: true) { _, value in
                 if value == .finishing { releasedAt = Date(); releaseLevel = envelope.value(at: Date().timeIntervalSince(origin)) }
             }

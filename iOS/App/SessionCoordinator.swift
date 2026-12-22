@@ -522,6 +522,7 @@ final class SessionCoordinator: ObservableObject {
         if lastLoggedPhase != state.phase {
             lastLoggedPhase = state.phase
             if state.phase == .recording {
+                if capture.voiceProcessing { diagnostics?.record(.app, .voiceProcessingEnabled) }
                 diagnostics?.record(.app, capture.isDucking ? .duckingEnabled : .duckingUnavailable)
                 if capture.echoCancelled { diagnostics?.record(.app, .echoCancellationEnabled) }
             }

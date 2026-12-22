@@ -14,7 +14,8 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
 4. Tap **Done** to finish the current dictation immediately. The red
    listening glow rises with speech and settles in pauses. The travelling
    wave only appears during blue transcription. Reduce Motion keeps it still.
-   After insertion, a tick appears and the keyboard returns to normal typing.
+   After insertion the keyboard returns directly to typing. VoiceOver still
+   announces delivery.
    Choosing On Air again starts a new turn through the same background audio session.
 5. Repeated selection notifications from an unchanged message composer
    allow automatic insertion. If the host changes the field, edits the text,
@@ -116,15 +117,20 @@ its containing app, then the keyboard sends commands over protected shared stora
 Done closes the audio gate before transcription; the engine remains running for
 the next selection. Idle samples are discarded before PCM conversion, retention
 or networking. The orange iOS microphone indicator therefore remains visible.
-On Air asks iOS to [lower other audio](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)
-only during recording. Done clears that request before transcription, including
-during network recovery. Cancelling, switching away or locking the phone also
-ends the request. If iOS refuses to clear it, On Air releases the session.
-Reopen On Air to prepare the microphone in that case.
-On supported iPhones, On Air also requests
-[echo cancellation](https://developer.apple.com/documentation/avfaudio/avaudiosession/setprefersechocancelledinput(_:))
-to reduce pickup from the built-in speaker. The system controls the amount of
-attenuation. On Air never moves the volume slider or sends playback commands.
+
+On the built-in microphone and speaker, On Air uses
+[Apple voice processing](https://developer.apple.com/videos/play/wwdc2023/10235/)
+for echo cancellation. It requests maximum attenuation of other apps while
+recording, including pauses, and minimum attenuation while ready or transcribing.
+Done changes the level immediately, before any network recovery. Cancelling,
+switching away or locking the phone also ends the recording.
+
+Other routes and devices that cannot start voice processing use the session's
+[temporary ducking option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)
+and request echo cancellation where available. If iOS refuses to clear the
+volume reduction, On Air releases the session. Reopen On Air to prepare the
+microphone in that case. The system controls the actual level. On Air never
+moves the volume slider or sends playback commands.
 There are no enable switches or session-duration controls.
 
 A terminated app or released audio session still needs a foreground start under
@@ -141,12 +147,14 @@ Dictate into an empty draft. Check the video gets quieter during recording,
 returns to normal as soon as the panel turns blue and contributes no words to
 the draft. Repeat, switching keyboards mid-recording. Confirm that selecting On Air
 again starts another recording. With headphones connected, check that playback
-stays on the headphones. The simulator checks session options with synthetic
-input and an inactive audio session. It cannot measure the speaker level.
+stays on the headphones. The simulator checks the requested processing levels
+with synthetic input and the fallback options on an inactive audio session.
+It cannot measure the speaker level.
 
 Diagnostics record whether the session reports the request at recording start
 (`duckingEnabled` or `duckingUnavailable`) and when it clears (`duckingEnded`).
-`echoCancellationEnabled` means iOS reported active echo cancellation.
+`voiceProcessingEnabled` indicates the voice-processing input node is active.
+`echoCancellationEnabled` indicates voice processing or active session echo cancellation.
 These events cannot confirm how loud another app sounded.
 
 The Shortcuts/Action Button intent and Control Centre button

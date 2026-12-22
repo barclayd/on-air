@@ -60,7 +60,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         autoListen = true; model.needsHandoff = false; model.issue = nil
-        model.inserted = false; resumeAfter = .distantPast
+        resumeAfter = .distantPast
         visible = true; model.fullAccess = hasFullAccess
         store = model.fullAccess ? try? SessionStore.appGroup() : nil
         diagnostics?.record(.keyboard, .keyboardShown)
@@ -138,7 +138,7 @@ final class KeyboardViewController: UIInputViewController {
             autoListen = allowed
             if !allowed {
                 store = nil; model.result = nil; model.state = SessionSnapshot()
-                model.issue = nil; model.inserted = false; model.needsHandoff = false
+                model.issue = nil; model.needsHandoff = false
                 pendingCommand = nil; model.pending = false; waitingForMicrophone = false
                 insertion.invalidate()
             }
@@ -199,11 +199,8 @@ final class KeyboardViewController: UIInputViewController {
             if model.uncertainDelivery != claimed { model.uncertainDelivery = claimed }
             if !claimed, let destination = insertion.destinationID, destination == result.destinationID {
                 deliver(explicit: false)
+                return
             }
-        }
-        if model.inserted, Date() >= resumeAfter {
-            model.inserted = false
-            advanceToNextInputMode(); return
         }
         if !model.pending, model.result == nil, model.state.phase == .failed,
            autoListen || waitingForMicrophone {
@@ -216,7 +213,6 @@ final class KeyboardViewController: UIInputViewController {
         if autoListen, model.state.microphoneAuthorized, !model.pending, model.result == nil,
            model.state.phase == .ready || model.state.phase == .off,
            Date() >= resumeAfter {
-            model.inserted = false
             send(.start)
         }
     }
@@ -303,9 +299,11 @@ final class KeyboardViewController: UIInputViewController {
             inserting = false
             if let destinationID = insertion.leaseID { try? store.clearKeyboardPresence(destinationID: destinationID) }
             insertion.invalidate()
-            model.inserted = true; resumeAfter = Date().addingTimeInterval(0.85)
-            try store.consume(claimed.turnID); model.result = nil
+            try store.consume(claimed.turnID)
+            model.result = nil
+            autoListen = false; waitingForMicrophone = false
             UIAccessibility.post(notification: .announcement, argument: "Transcript inserted")
+            if visible { advanceToNextInputMode() }
         } catch {
             diagnostics?.record(.keyboard, .insertionUncertain)
             inserting = false; insertion.invalidate()
