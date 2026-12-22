@@ -4,6 +4,7 @@ project_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$project_root"
 mkdir -p .build/core-tests
 xcrun swiftc -swift-version 6 -parse-as-library \
+    Packages/OnAirCore/Sources/OnAirCore/DictationMode.swift \
     OnAir/Calibration/CalibrationScores.swift Tools/CalibrationChecks.swift \
     OnAir/Audio/MicrophoneInput.swift OnAir/Audio/MicrophoneMeter.swift \
     Packages/OnAirCore/Sources/OnAirCore/Transcribing.swift OnAir/Transcription/APIKeyStore.swift \
