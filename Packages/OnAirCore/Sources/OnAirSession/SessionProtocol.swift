@@ -107,6 +107,9 @@ public struct TranscriptRecord: Codable, Sendable {
 /// No field content leaves the keyboard. Any edit, disappearance or new instance
 /// invalidates this local identity, even if a user later returns to the same field.
 public struct InsertionGuard: Sendable {
+    // A host edit revokes automatic insertion, not the visible keyboard's
+    // short-lived permission to keep the current recording alive.
+    public private(set) var leaseID: UUID?
     public private(set) var destinationID: UUID?
     private var documentID: UUID?
     private var revision: UInt64 = 0
@@ -114,9 +117,10 @@ public struct InsertionGuard: Sendable {
     public init() {}
     @discardableResult public mutating func capture(documentID: UUID) -> UUID {
         self.documentID = documentID; capturedRevision = revision
-        let id = UUID(); destinationID = id; return id
+        let id = UUID(); destinationID = id; leaseID = id; return id
     }
-    public mutating func invalidate() { revision &+= 1; destinationID = nil }
+    public mutating func documentChanged() { revision &+= 1; destinationID = nil }
+    public mutating func invalidate() { documentChanged(); leaseID = nil; documentID = nil }
     public func permits(_ result: TranscriptRecord, documentID: UUID, visible: Bool,
                         now: Date = Date()) -> Bool {
         visible && result.expiresAt > now && result.destinationID != nil &&

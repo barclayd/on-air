@@ -1,3 +1,4 @@
+import notify
 @preconcurrency import ActivityKit
 import AVFAudio
 import Combine
@@ -18,6 +19,11 @@ final class SessionCoordinator: ObservableObject {
     @Published private(set) var transcript: TranscriptRecord?
     private let capture: any AudioCapturing
     private let store: SessionStore?
+    let diagnostics: SessionDiagnostics?
+    private var lastLoggedPhase: SessionPhase?
+    private var finishingAt: Date?
+    private var commandToken: Int32?
+    private var lastDrain = Date.distantPast
     private let transcriber: any Transcribing
     private let validateKey: () throws -> Void
     private let microphonePermission: () -> Bool
@@ -37,8 +43,6 @@ final class SessionCoordinator: ObservableObject {
     private var seenCommands = Set<UUID>()
     private var observers: [NSObjectProtocol] = []
     private var lastPublished = Date.distantPast
-    private var lastSuccessfulPublish = Date()
-    private var publicationPending = false
     private var lastPurge = Date.distantPast
     private var lastActivityUpdate = Date.distantPast
 
@@ -53,6 +57,8 @@ final class SessionCoordinator: ObservableObject {
          microphonePermission: @escaping () -> Bool = { AVAudioApplication.shared.recordPermission == .granted },
          systemIntegration: Bool = true) {
         self.store = store; self.capture = capture; self.transcriber = transcriber
+        diagnostics = store.map(SessionDiagnostics.init)
+        diagnostics?.record(.app, .launched)
         self.validateKey = validateKey; self.microphonePermission = microphonePermission
         self.systemIntegration = systemIntegration; self.microphoneGranted = microphonePermission()
         // An activity left by a terminated process is never evidence of a live mic.
@@ -63,21 +69,30 @@ final class SessionCoordinator: ObservableObject {
         let centre = NotificationCenter.default
         for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification] {
             observers.append(centre.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.interrupt() }
+                Task { @MainActor in self?.interrupt(reason: .interruption) }
             })
         }
         observers.append(centre.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
             object: nil, queue: .main) { [weak self] _ in
                 // End the turn on lock, but retain the gated keyboard session.
                 // New turns still require protected data to be available.
-                Task { @MainActor in self?.cancel() }
+                Task { @MainActor in
+                    self?.diagnostics?.record(.app, .locked)
+                    self?.cancel()
+                }
             })
         observers.append(centre.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
                   reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
-            Task { @MainActor in self?.interrupt() }
+            Task { @MainActor in self?.interrupt(reason: .routeChanged) }
         })
+        // A nudge carries no data. Validate the protected commands on receipt,
+        // with a slower fallback poll if the system coalesces notifications.
+        var token: Int32 = 0
+        if notify_register_dispatch(SessionStore.commandNotification, &token, .main, { [weak self] _ in
+            MainActor.assumeIsolated { self?.drainCommands(now: Date()) }
+        }) == NOTIFY_STATUS_OK { commandToken = token }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -85,6 +100,11 @@ final class SessionCoordinator: ObservableObject {
                 self.tick()
             }
         }
+    }
+
+    deinit {
+        if let commandToken { notify_cancel(commandToken) }
+        loop?.cancel()
     }
 
     /// Permission is requested in the foreground setup flow, independently of API credentials.
@@ -102,6 +122,7 @@ final class SessionCoordinator: ObservableObject {
         if let permissionTask { _ = await permissionTask.value; refreshMicrophonePermission(); return }
         let task = Task {
             if AVAudioApplication.shared.recordPermission == .undetermined {
+                diagnostics?.record(.app, .permissionRequested)
                 return await AVAudioApplication.requestRecordPermission()
             }
             return AVAudioApplication.shared.recordPermission == .granted
@@ -114,6 +135,8 @@ final class SessionCoordinator: ObservableObject {
     func refreshMicrophonePermission() {
         microphoneUndetermined = AVAudioApplication.shared.recordPermission == .undetermined
         microphoneGranted = microphonePermission()
+        diagnostics?.record(.app, microphoneGranted ? .permissionAllowed :
+            (microphoneUndetermined ? .permissionUndecided : .permissionDenied))
         if !microphoneGranted, state.phase != .off { turnOff() }
         publish()
     }
@@ -157,6 +180,7 @@ final class SessionCoordinator: ObservableObject {
         do { try capture.start(collecting: !readyOnly) }
         catch {
             let failure = error as NSError
+            diagnostics?.record(.app, .startFailed, since: captureRequestedAt, code: failure.code)
             // Only codes are logged: no audio, transcripts, credentials or error userInfo.
             Logger(subsystem: "com.danbarclay.onair.ios", category: "microphone").error("Start failed: domain=\(failure.domain, privacy: .public) code=\(failure.code) foreground=\(UIApplication.shared.applicationState == .active)")
             if !microphonePermission() {
@@ -213,10 +237,12 @@ final class SessionCoordinator: ObservableObject {
     func retry() {
         guard state.phase == .failed, state.canRetry, let turnID = state.turnID,
               let retryUntil, retryUntil > Date(), !retryPCM.isEmpty else { return }
+        diagnostics?.record(.app, .retry)
         state.phase = .finishing; state.issue = nil; state.canRetry = false; publish()
         finalise(turnID: turnID, retry: true)
     }
     private func finalise(turnID: UUID, retry: Bool) {
+        finishingAt = Date()
         let sessionID = state.sessionID
         finalisationID = UUID()
         let finalisationID = finalisationID
@@ -239,11 +265,14 @@ final class SessionCoordinator: ObservableObject {
                 guard !text.isEmpty else { throw TranscriptionError.noAudio }
                 let record = TranscriptRecord(turnID: turnID, destinationID: self.state.destinationID, text: text)
                 try self.store?.save(record)
+                self.diagnostics?.record(.app, .resultSaved, since: self.finishingAt)
                 self.transcript = record; self.retryPCM.removeAll(); self.retryUntil = nil
                 self.state.canRetry = false; self.state.issue = nil
                 self.returnToReadyOrOff(); self.endBackgroundTask()
             } catch {
                 guard !Task.isCancelled, self.state.sessionID == sessionID, self.state.turnID == turnID else { return }
+                self.diagnostics?.record(.app, error is SessionStore.StoreError ? .storageFailure : .transcriptionFailed,
+                                         since: self.finishingAt, code: (error as NSError).code)
                 self.retryUntil = Date().addingTimeInterval(300)
                 self.fail((error as? TranscriptionError)?.localizedDescription ?? "Could not save the transcript — try again", retainAudio: true)
                 self.endBackgroundTask()
@@ -252,6 +281,7 @@ final class SessionCoordinator: ObservableObject {
     }
     func cancel(expectedTurn: UUID? = nil) {
         guard expectedTurn == nil || expectedTurn == state.turnID else { return }
+        if state.phase == .recording || state.phase == .starting { diagnostics?.record(.app, .cancelled) }
         state.commandGeneration = UUID()
         completion?.cancel(); completion = nil; transcriber.cancel()
         capture.mailbox.gate(false)
@@ -271,7 +301,8 @@ final class SessionCoordinator: ObservableObject {
             .localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
         try? store?.consume(result.turnID); transcript = nil
     }
-    private func interrupt() {
+    private func interrupt(reason: SessionDiagnostics.Event = .interruption) {
+        diagnostics?.record(.app, reason)
         let wasActive = state.phase != .off
         turnOff()
         if wasActive { state.issue = "Session ended. Open On Air to start again."; publish() }
@@ -298,20 +329,36 @@ final class SessionCoordinator: ObservableObject {
     private func ingest(_ batch: AudioMailbox.Batch) {
         if let audioAt = batch.audioAt { state.audioAt = audioAt }
         guard state.phase == .recording || state.phase == .starting else { return }
-        if batch.overflow { fail("Audio capture fell behind — please try again"); return }
+        if batch.overflow {
+            diagnostics?.record(.app, .audioOverflow)
+            fail("Audio capture fell behind — please try again"); return
+        }
         guard state.turnID != nil else { return }
         if !batch.pcm.isEmpty {
             guard retryPCM.count + batch.pcm.count <= 14_400_000 else { finish(); return }
             retryPCM.append(batch.pcm); transcriber.append(batch.pcm); state.level = batch.level
         }
     }
+    private func lostAudio(_ reason: SessionDiagnostics.Event) {
+        diagnostics?.record(.app, reason, since: state.audioAt ?? captureRequestedAt)
+        let recoverable = state.phase == .recording && !retryPCM.isEmpty
+        wantsReady = false
+        if recoverable { retryUntil = Date().addingTimeInterval(300) }
+        fail(recoverable ? "Microphone stopped. Retry to transcribe the audio captured so far."
+             : "Microphone disconnected. Open On Air to reconnect.", retainAudio: recoverable)
+    }
+
     private func tick() {
         let now = Date()
         if (state.phase == .starting || state.phase == .recording), let destinationID = state.destinationID,
            store?.keyboardPresence()?.permits(destinationID, at: now) != true {
+            diagnostics?.record(.app, .leaseLost)
             cancel(expectedTurn: state.turnID)
         }
-        if capture.running {
+        if !capture.running, [.starting, .recording, .ready].contains(state.phase) {
+            if state.phase == .recording { ingest(capture.mailbox.take()) }
+            if state.phase != .finishing && state.phase != .failed { lostAudio(.engineStopped) }
+        } else if capture.running {
             ingest(capture.mailbox.take())
             if state.phase == .starting, let audioAt = state.audioAt,
                audioAt >= (captureRequestedAt ?? .distantFuture) {
@@ -320,9 +367,9 @@ final class SessionCoordinator: ObservableObject {
                 publish()
             }
             if state.phase == .starting, now.timeIntervalSince(captureRequestedAt ?? now) > 2 {
-                fail("The microphone did not start — try again")
-            } else if state.phase != .starting, now.timeIntervalSince(state.audioAt ?? now) > 2 {
-                interrupt()
+                lostAudio(.audioTimeout)
+            } else if (state.phase == .ready || state.phase == .recording), now.timeIntervalSince(state.audioAt ?? now) > 2 {
+                lostAudio(.audioTimeout)
             }
         }
         if state.phase == .recording, now.timeIntervalSince(state.startedAt ?? now) >= 300 { finish() }
@@ -332,43 +379,51 @@ final class SessionCoordinator: ObservableObject {
                 state.issue = nil; returnToReadyOrOff()
             } else { publish() }
         }
-        if now.timeIntervalSince(lastPublished) >= 0.1 {
-            if let commands = try? store?.drain() {
-                for command in commands {
-                    guard !seenCommands.contains(command.id), command.applies(to: state, at: now) else { continue }
-                    seenCommands.insert(command.id); state.acknowledgedCommand = command.id
-                    switch command.action {
-                    case .start:
-                        if state.phase == .ready { beginTurn(destinationID: command.destinationID) }
-                        else { Task { await self.startDictation(destinationID: command.destinationID) } }
-                    case .finish: finish(expectedTurn: command.turnID)
-                    case .cancel: cancel(expectedTurn: command.turnID)
-                    case .turnOff: turnOff()
-                    case .retry: retry()
-                    }
-                }
-            }
-            if publicationPending || (state.phase != .off && state.phase != .failed) { publish(updateActivity: false) }
+        if now.timeIntervalSince(lastDrain) >= 0.25 { drainCommands(now: now) }
+        if now.timeIntervalSince(lastPublished) >= (state.phase == .ready ? 0.5 : 0.1) {
+            if state.phase != .off && state.phase != .failed { publish(updateActivity: false) }
         }
         if now.timeIntervalSince(lastPurge) > 1 {
-            try? store?.purge(); transcript = store?.result(); lastPurge = now
+            try? store?.purge()
+            let latest = store?.result()
+            if latest?.turnID != transcript?.turnID { transcript = latest }
+            lastPurge = now
         }
         if activity != nil, now.timeIntervalSince(lastActivityUpdate) >= 15 { syncActivity() }
     }
+    private func drainCommands(now: Date) {
+        guard let commands = try? store?.drain(now: now) else { return }
+        lastDrain = now
+        for command in commands {
+            guard !seenCommands.contains(command.id), command.applies(to: state, at: now) else { continue }
+            diagnostics?.record(.app, .commandReceived, since: command.createdAt)
+            seenCommands.insert(command.id); state.acknowledgedCommand = command.id
+            switch command.action {
+            case .start:
+                if state.phase == .ready { beginTurn(destinationID: command.destinationID) }
+                else { Task { await self.startDictation(destinationID: command.destinationID) } }
+            case .finish: finish(expectedTurn: command.turnID)
+            case .cancel: cancel(expectedTurn: command.turnID)
+            case .turnOff: turnOff()
+            case .retry: retry()
+            }
+        }
+    }
     private func publish(updateActivity: Bool = true) {
+        if lastLoggedPhase != state.phase {
+            lastLoggedPhase = state.phase
+            if let event = SessionDiagnostics.Event(rawValue: state.phase.rawValue) {
+                let starting = state.phase == .ready || state.phase == .recording
+                diagnostics?.record(.app, event, since: starting ? captureRequestedAt : nil)
+                if starting { captureRequestedAt = nil }
+            }
+        }
         state.microphoneAuthorized = microphonePermission()
         state.revision &+= 1; state.updatedAt = Date(); lastPublished = state.updatedAt
         do {
             try store?.publish(state)
-            lastSuccessfulPublish = Date(); publicationPending = false
-        } catch SessionStore.StoreError.busy {
-            publicationPending = true
-            if Date().timeIntervalSince(lastSuccessfulPublish) > 1 {
-                capture.stop(); transcriber.shutdown(); wantsReady = false
-                state.phase = .failed; state.issue = "Shared keyboard connection unavailable"
-                syncActivity()
-            }
         } catch {
+            diagnostics?.record(.app, .storageFailure, code: (error as NSError).code)
             // An extension must never act on an unpublishable recording state.
             capture.stop(); transcriber.shutdown(); wantsReady = false
             state.phase = .failed; state.issue = "Shared keyboard connection unavailable"
