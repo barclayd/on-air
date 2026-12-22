@@ -44,10 +44,12 @@ struct DictationPanel: View {
                         .accessibilityLabel("Cancel dictation")
                 }
                 Spacer()
-                Button("Done", systemImage: "checkmark", action: finish)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(phase != .recording)
-                    .accessibilityLabel("Finish dictation")
+                Button(action: finish) {
+                    Text("Done").frame(minWidth: 66)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(phase != .recording)
+                .accessibilityLabel("Finish dictation")
             }.controlSize(compact ? .regular : .large)
             Spacer(minLength: 0)
             Image(systemName: phase == .finishing ? "waveform" : "mic.fill")
