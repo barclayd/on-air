@@ -8,6 +8,17 @@ struct SessionTests {
     private func temporaryStore() throws -> SessionStore {
         try SessionStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("onair-test-\(UUID())"))
     }
+    @Test func retriesRequireFreshKeyboardConfirmationForThisAttemptAndDestination() {
+        let destination = UUID(), challenge = UUID()
+        let recording = KeyboardPresence(destinationID: destination, now: now)
+        #expect(!recording.permitsRetry(destination, recoveryID: challenge, at: now))
+        let approved = KeyboardPresence(destinationID: destination, now: now, recoveryID: challenge)
+        #expect(approved.permitsRetry(destination, recoveryID: challenge, at: now))
+        #expect(!approved.permitsRetry(UUID(), recoveryID: challenge, at: now))
+        #expect(!approved.permitsRetry(destination, recoveryID: UUID(), at: now))
+        #expect(!approved.permitsRetry(destination, recoveryID: challenge, at: now.addingTimeInterval(0.8)))
+    }
+
     @Test func repeatedSelectionOfAnEmptyComposerAllowsDelivery() {
         let empty = InsertionContext(before: nil, selection: nil, after: "", hasText: false)
         let equivalent = InsertionContext(before: "", selection: "", after: nil, hasText: false)

@@ -69,11 +69,21 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     var result: CheckedContinuation<String, Error>?
     var begins = 0
     var bytes = 0
+    var finishFailure: TranscriptionError?
+    var retryFailures: [TranscriptionError] = []
+    var retriedBytes: [Int] = []
     func warm() {}
     func begin() { begins += 1 }
     func append(_ pcm: Data) { bytes += pcm.count }
-    func finish() async throws -> String { try await withCheckedThrowingContinuation { result = $0 } }
-    func retry(_ pcm: Data) async throws -> String { "Synthetic dictation" }
+    func finish() async throws -> String {
+        if let finishFailure { throw finishFailure }
+        return try await withCheckedThrowingContinuation { result = $0 }
+    }
+    func retry(_ pcm: Data) async throws -> String {
+        retriedBytes.append(pcm.count)
+        if !retryFailures.isEmpty { throw retryFailures.removeFirst() }
+        return "Synthetic dictation"
+    }
     func cancel() { result?.resume(throwing: CancellationError()); result = nil }
     func shutdown() { cancel() }
     func complete() { result?.resume(returning: "Synthetic dictation"); result = nil }
@@ -127,6 +137,9 @@ struct FixtureScreen: View {
                 keyboard.state.phase = value; keyboard.state.startedAt = startedAt
             }
             .task {
+                if ProcessInfo.processInfo.arguments.contains("--check-network-recovery") {
+                    await checkNetworkRecovery()
+                }
                 if ProcessInfo.processInfo.arguments.contains("--check-engine-loss") {
                     await checkEngineLoss()
                 }
@@ -228,6 +241,63 @@ struct FixtureScreen: View {
 }
 
 extension FixtureScreen {
+    @MainActor private func checkNetworkRecovery() async {
+        enum Scenario: CaseIterable { case reconnect, offline, lostField, cancelled, rejected }
+        do {
+            for scenario in Scenario.allCases {
+                audioStatus = "Network case \(scenario)"
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let store = try SessionStore(directory: directory)
+                let capture = FixtureCapture(), client = FixtureTranscriber()
+                client.finishFailure = scenario == .rejected ? .rejected("401") : .connection
+                client.retryFailures = scenario == .offline ? [.timeout, .connection] : [.timeout]
+                let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
+                    validateKey: {}, microphonePermission: { true }, systemIntegration: false)
+                defer { session.turnOff() }
+                let field = UUID()
+                try store.publishKeyboardPresence(KeyboardPresence(destinationID: field))
+                let presence = Task {
+                    while !Task.isCancelled {
+                        let challenge = scenario == .lostField ? nil : session.state.recoveryID
+                        try? store.publishKeyboardPresence(KeyboardPresence(destinationID: field, recoveryID: challenge))
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                }
+                defer { presence.cancel() }
+                await session.activateReady()
+                try await session.waitForPhase(.ready)
+                await session.startDictation(destinationID: field)
+                try await session.waitForPhase(.recording)
+                for _ in 0..<80 where client.bytes < 4_800 {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                session.finish()
+                if scenario == .cancelled {
+                    try await Task.sleep(for: .milliseconds(150))
+                    session.cancel()
+                    try await Task.sleep(for: .milliseconds(1_050))
+                }
+                for _ in 0..<250 where session.state.phase == .finishing {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                let success = scenario == .reconnect
+                let stopped = scenario == .cancelled
+                let expectedCount = (success || scenario == .offline) ? 2 : 0
+                guard client.retriedBytes.count == expectedCount, client.bytes > 0,
+                      client.retriedBytes.allSatisfy({ $0 == client.bytes }),
+                      session.state.recoveryID == nil,
+                      session.state.phase == (success || stopped ? .ready : .failed),
+                      session.state.canRetry == (!success && !stopped),
+                      (store.result() != nil) == success else {
+                    audioStatus = "Network failure \(scenario) · \(session.state.phase.rawValue) · \(client.retriedBytes.count) retries"
+                    return
+                }
+            }
+            audioStatus = "Network retries bounded and destination checked"
+        } catch { audioStatus = "Network recovery failed" }
+    }
+
     @MainActor private func checkEngineLoss() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -413,6 +483,10 @@ private struct KeyboardHost: View {
                 let store = try SessionStore.appGroup()
                 let capture = FixtureCapture(), client = FixtureTranscriber()
                 capture.simulateSpeech = true
+                if ProcessInfo.processInfo.arguments.contains("--drop-connection") {
+                    client.finishFailure = .connection
+                    client.retryFailures = [.timeout]
+                }
                 let session = SessionCoordinator(store: store, capture: capture, transcriber: client,
                     validateKey: {}, microphonePermission: { true }, systemIntegration: false)
                 defer { session.turnOff() }

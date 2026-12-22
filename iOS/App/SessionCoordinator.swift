@@ -2,6 +2,7 @@ import notify
 @preconcurrency import ActivityKit
 import AVFAudio
 import Combine
+import Network
 import UIKit
 import OSLog
 import OnAirCore
@@ -241,6 +242,63 @@ final class SessionCoordinator: ObservableObject {
         state.phase = .finishing; state.issue = nil; state.canRetry = false; publish()
         finalise(turnID: turnID, retry: true)
     }
+    // Keep all retries on this turn and in memory. Old completions must never
+    // authorise a new request or interfere with a subsequent recording.
+    private func canReplay(_ challenge: UUID) -> Bool {
+        guard state.phase == .finishing, state.recoveryID == challenge,
+              UIApplication.shared.isProtectedDataAvailable, microphonePermission() else { return false }
+        guard let destination = state.destinationID else {
+            return UIApplication.shared.applicationState == .active
+        }
+        return store?.keyboardPresence()?.permitsRetry(destination, recoveryID: challenge) == true
+    }
+
+    private func finishWithRecovery(turn: UUID, generation: UUID) async throws -> String {
+        var monitor: NWPathMonitor?
+        defer { monitor?.cancel() }
+        for attempt in 0...2 {
+            try Task.checkCancellation()
+            do {
+                if attempt == 0 { return try await transcriber.finish() }
+                return try await transcriber.retry(retryPCM)
+            } catch let error as TranscriptionError {
+                try Task.checkCancellation()
+                guard attempt < 2, state.phase == .finishing, state.turnID == turn,
+                      finalisationID == generation, !retryPCM.isEmpty else { throw error }
+                switch error {
+                case .connection, .timeout, .rejected("408"), .rejected("502"),
+                     .rejected("503"), .rejected("504"): break
+                default: throw error
+                }
+                transcriber.shutdown()
+                let challenge = UUID()
+                state.recoveryID = challenge
+                diagnostics?.record(.app, .retryWaiting, code: attempt + 1)
+                publish(updateActivity: false)
+                if systemIntegration, monitor == nil {
+                    monitor = NWPathMonitor()
+                    monitor?.start(queue: DispatchQueue(label: "com.danbarclay.onair.path"))
+                }
+                // Avoid spending both attempts during a brief handover. Bound
+                // the wait even when the phone never gets a usable route.
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                try await Task.sleep(for: .seconds(attempt == 0 ? 1 : 3))
+                while monitor?.currentPath.status == .unsatisfied, ContinuousClock.now < deadline,
+                      canReplay(challenge) {
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+                try Task.checkCancellation()
+                guard finalisationID == generation, state.turnID == turn, canReplay(challenge),
+                      monitor?.currentPath.status != .unsatisfied else {
+                    diagnostics?.record(.app, .retryStopped)
+                    throw error
+                }
+                diagnostics?.record(.app, .retrySent, code: attempt + 1)
+            }
+        }
+        throw TranscriptionError.connection
+    }
+
     private func finalise(turnID: UUID, retry: Bool) {
         finishingAt = Date()
         let sessionID = state.sessionID
@@ -258,19 +316,36 @@ final class SessionCoordinator: ObservableObject {
         completion = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await (retry ? self.transcriber.retry(self.retryPCM) : self.transcriber.finish())
-                guard !Task.isCancelled, self.state.sessionID == sessionID, self.state.turnID == turnID,
+                let result = try await (retry ? self.transcriber.retry(self.retryPCM)
+                    : self.finishWithRecovery(turn: turnID, generation: finalisationID))
+                guard !Task.isCancelled, self.finalisationID == finalisationID,
+                      self.state.sessionID == sessionID, self.state.turnID == turnID,
                       self.state.phase == .finishing, UIApplication.shared.isProtectedDataAvailable else { return }
                 let text = VersionNumberFormatter.format(result.trimmingCharacters(in: .whitespacesAndNewlines))
                 guard !text.isEmpty else { throw TranscriptionError.noAudio }
                 let record = TranscriptRecord(turnID: turnID, destinationID: self.state.destinationID, text: text)
-                try self.store?.save(record)
+                // Contention with the keyboard must not cost another API call.
+                for attempt in 0...3 {
+                    guard !Task.isCancelled, self.finalisationID == finalisationID,
+                          self.state.turnID == turnID, self.state.phase == .finishing,
+                          UIApplication.shared.isProtectedDataAvailable else { return }
+                    do {
+                        guard let store = self.store else { throw SessionStore.StoreError.unavailable }
+                        try store.save(record)
+                        break
+                    } catch SessionStore.StoreError.busy where attempt < 3 {
+                        self.diagnostics?.record(.app, .storageBusy)
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                }
                 self.diagnostics?.record(.app, .resultSaved, since: self.finishingAt)
                 self.transcript = record; self.retryPCM.removeAll(); self.retryUntil = nil
                 self.state.canRetry = false; self.state.issue = nil
                 self.returnToReadyOrOff(); self.endBackgroundTask()
             } catch {
-                guard !Task.isCancelled, self.state.sessionID == sessionID, self.state.turnID == turnID else { return }
+                guard !Task.isCancelled, self.finalisationID == finalisationID,
+                      self.state.sessionID == sessionID, self.state.turnID == turnID,
+                      self.state.phase == .finishing else { return }
                 self.diagnostics?.record(.app, error is SessionStore.StoreError ? .storageFailure : .transcriptionFailed,
                                          since: self.finishingAt, code: (error as NSError).code)
                 self.retryUntil = Date().addingTimeInterval(300)
@@ -412,6 +487,7 @@ final class SessionCoordinator: ObservableObject {
         }
     }
     private func publish(updateActivity: Bool = true) {
+        if state.phase != .finishing { state.recoveryID = nil }
         if lastLoggedPhase != state.phase {
             lastLoggedPhase = state.phase
             if let event = SessionDiagnostics.Event(rawValue: state.phase.rawValue) {

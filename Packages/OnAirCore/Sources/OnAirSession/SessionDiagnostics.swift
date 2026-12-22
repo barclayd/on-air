@@ -10,6 +10,7 @@ public struct SessionDiagnostics: Sendable {
         case inputUnchanged, destinationChanged, startFailed, engineStopped, audioTimeout, audioOverflow
         case leaseLost, interruption, routeChanged, locked, storageFailure
         case starting, ready, recording, finishing, failed, off, retry, cancelled
+        case retryWaiting, retrySent, retryStopped, storageBusy
         case transcriptionFailed, resultSaved, manualInsertion, insertionRequested, insertionUncertain
         case crashSignalReceived, hangReceived
     }

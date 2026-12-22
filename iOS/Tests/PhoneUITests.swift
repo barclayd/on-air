@@ -11,6 +11,13 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Allow microphone access"].isHittable)
     }
 
+    @MainActor func testNetworkRetryRequiresSameDestinationAndStopsAfterTwoAttempts() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-network-recovery"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Network retries bounded and destination checked"].waitForExistence(timeout: 35))
+    }
+
     @MainActor func testStoppedEngineRecoversAndRetainsRecordedAudioForRetry() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-engine-loss"]

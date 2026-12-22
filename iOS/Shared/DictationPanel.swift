@@ -12,6 +12,7 @@ struct DictationPanel: View {
     var inserted = false
     var reduceMotionOverride: Bool? = nil
     var showsCancel = true
+    var reconnecting = false
     @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
     private var reducedMotion: Bool { reduceMotionOverride ?? systemReducedMotion }
     @State private var origin = Date()
@@ -40,9 +41,6 @@ struct DictationPanel: View {
                     var scaled = context
                     scaled.translateBy(x: 0, y: -size.height * 0.45)
                     GlowRenderer.draw(in: scaled, size: CGSize(width: size.width, height: size.height * 1.45), frame: frame)
-                    if !reducedMotion, !inserted, phase == .recording || phase == .finishing {
-                        drawSpeech(in: context, size: size, frame: frame)
-                    }
                 }
             }.accessibilityHidden(true).allowsHitTesting(false)
         VStack(spacing: compact ? 6 : 12) {
@@ -61,7 +59,7 @@ struct DictationPanel: View {
             Spacer(minLength: 0)
             Image(systemName: inserted ? "checkmark" : phase == .finishing ? "waveform" : "mic.fill")
                 .font(.system(size: compact ? 24 : 30, weight: .medium)).frame(height: compact ? 32 : 54).accessibilityHidden(true)
-            Text(inserted ? "Inserted" : phase.label).font(.headline).accessibilityAddTraits(.updatesFrequently)
+            Text(inserted ? "Inserted" : reconnecting ? "Reconnecting…" : phase.label).font(.headline).accessibilityAddTraits(.updatesFrequently)
             if let startedAt, phase == .recording, !inserted {
                 Text(startedAt, style: .timer).monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
             }
@@ -78,36 +76,5 @@ struct DictationPanel: View {
             .onChange(of: phase, initial: true) { _, value in
                 if value == .finishing { releasedAt = Date(); releaseLevel = envelope.value(at: Date().timeIntervalSince(origin)) }
             }
-    }
-
-    /// A low ridge at rest. The line rises and travels faster with the voice,
-    /// then gives way to the existing blue processing wave.
-    private func drawSpeech(in context: GraphicsContext, size: CGSize, frame: GlowFrame) {
-        let strength = frame.level
-        let opacity = frame.presence * (1 - frame.processing) * (0.22 + 0.76 * strength)
-        guard opacity > 0.01 else { return }
-        let time = frame.time
-        let centre = 0.5 + 0.16 * sin(time * 1.7)
-        let rise = size.height * (0.005 + 0.048 * strength)
-        let baseline = size.height * (0.965 - 0.050 * strength)
-        var path = Path()
-        for i in 0...160 {
-            let u = Double(i) / 160
-            let taper = exp(-pow((u - centre) / 0.29, 2))
-            let crest = 0.68 * sin(29 * u - time * 8) + 0.32 * sin(48 * u - time * 12)
-            let point = CGPoint(x: size.width * u, y: baseline + rise * taper * crest)
-            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-        }
-        let coral = Color(red: 1, green: 0.36, blue: 0.25)
-        let light = Color(red: 1, green: 0.86, blue: 0.76)
-        let gradient = Gradient(stops: [
-            .init(color: coral.opacity(0), location: 0),
-            .init(color: coral.opacity(opacity * 0.7), location: 0.2),
-            .init(color: light.opacity(opacity), location: centre),
-            .init(color: coral.opacity(opacity * 0.7), location: 0.8),
-            .init(color: coral.opacity(0), location: 1)
-        ])
-        context.stroke(path, with: .linearGradient(gradient, startPoint: .zero,
-            endPoint: CGPoint(x: size.width, y: 0)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
     }
 }

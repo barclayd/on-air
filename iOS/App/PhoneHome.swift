@@ -34,7 +34,8 @@ struct PhoneHome: View {
                 }
                 if active && coordinator.state.destinationID == nil && !practiceFocused {
                     DictationPanel(phase: coordinator.state.phase, level: coordinator.state.level,
-                        startedAt: coordinator.state.startedAt, cancel: { coordinator.cancel() }, finish: { coordinator.finish() })
+                        startedAt: coordinator.state.startedAt, cancel: { coordinator.cancel() }, finish: { coordinator.finish() },
+                        reconnecting: coordinator.state.recoveryID != nil)
                         .frame(height: 260).listRowInsets(EdgeInsets())
                 }
                 if let issue = coordinator.state.issue {

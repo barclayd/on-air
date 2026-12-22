@@ -12,8 +12,8 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
 3. Place the cursor in your app and select On Air from the keyboard list.
    Choosing the keyboard starts one dictation; there is no enable/disable switch.
 4. Tap **Done** to finish the current dictation immediately. The red
-   listening wave rises and speeds up with speech, settles in pauses, then
-   turns blue while processing. Reduce Motion keeps the presentation still.
+   listening glow rises with speech and settles in pauses. The travelling
+   wave only appears during blue transcription. Reduce Motion keeps it still.
    After insertion, a tick appears and the keyboard returns to normal typing.
    Choosing On Air again starts a new turn through the same background audio session.
 5. Repeated selection notifications from an unchanged message composer
@@ -26,6 +26,27 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    The gated background session remains available. Dismiss On Air's Live Activity
    or close On Air to release the microphone; interruptions and route changes
    release it as well.
+
+## Brief connection losses
+
+On Air keeps the current turn in memory while it streams. If the connection
+drops, keep speaking and tap Done as usual. On a connection error, timeout or
+HTTP 408, 502, 503 or 504, the keyboard shows **Reconnecting…** and can make up
+to two sequential requests using the complete recording. These use the same
+OpenAI file transcription route as Retry transcription and may use API credit.
+A lost response does not prove the server did not process a request.
+
+The delays are one and three seconds. If iOS reports no network route, each
+wait can extend to ten seconds. Before each request, the original keyboard
+must confirm the same document and cursor context for that attempt. Leaving
+the keyboard or changing fields prevents further automatic requests. Direct
+app dictation requires the app to be active. Cancellation and locking discard
+the turn. A completed result still passes the normal insertion checks.
+
+There is no on-disk audio queue. If the connection stays down, use **Retry
+transcription** while the app still holds the recording (up to five minutes).
+A manual retry is a single request. Unavailable credentials, rate limits,
+empty audio and local storage errors do not trigger automatic replay.
 
 ## Troubleshooting the 1.3.2 beta
 
@@ -47,7 +68,9 @@ keyboard can only write events with Full Access. There is no automatic upload.
 The report includes the current app build and iOS version. Relative times start
 at the oldest displayed event. Command receipts measure time since the command
 was created. Recording and initial ready events measure time to first audio.
-Result saved measures time since finalisation began. An inputUnchanged event
+Retry waiting and retry sent show the attempt number. Retry stopped means
+the destination or network was no longer available. Result saved measures
+time since finalisation began. An inputUnchanged event
 means the host repeated an input notification for the same document and cursor
 context. A destinationChanged event means the keyboard could no longer confirm
 that context. Neither event contains field values. Insertion requested means
@@ -127,6 +150,11 @@ and verify that capture ends. Quit the fixture before opening On Air. Test the
 report and clear controls separately. This does not test iPhone background
 scheduling, a real audio route, a live API request or a third-party host.
 
+Add `--drop-connection` to `--host-keyboard` to simulate a live disconnect,
+a timeout on the first file request and recovery on the second. Confirm one
+insertion and a return to typing. Change the field during Reconnecting and
+verify that the keyboard offers manual retry instead of sending again.
+
 On a clean simulator, open a built-in Messages sample conversation and focus
 the composer. Launch the fixture with both `--host-keyboard --test-other-host`
 and immediately return to Messages. The simulator fixture requests up to
@@ -170,5 +198,5 @@ an upload alone does not establish internal tester access.
 Completed text uses a protected, backup-excluded App Group file for delivery.
 It expires after five minutes and is deleted when consumed or on the next
 execution after expiry. Raw audio is never written to disk. Failed audio is
-retained only in memory for up to five minutes for an explicit retry. Ordinary
+retained only in memory for up to five minutes for retry. Ordinary
 typed text and surrounding field content are not sent to the app or OpenAI.

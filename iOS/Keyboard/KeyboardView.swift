@@ -43,7 +43,8 @@ struct KeyboardView: View {
         VStack(spacing: 0) {
             if model.state.microphoneAuthorized && (active || model.inserted) {
                 DictationPanel(phase: model.state.phase, level: model.state.level, startedAt: model.state.startedAt,
-                    cancel: { model.send(.cancel) }, finish: { model.send(.finish) }, inserted: model.inserted, reduceMotionOverride: reduceMotionOverride, showsCancel: false)
+                    cancel: { model.send(.cancel) }, finish: { model.send(.finish) }, inserted: model.inserted, reduceMotionOverride: reduceMotionOverride, showsCancel: false,
+                    reconnecting: model.state.recoveryID != nil)
             } else {
                 VStack(spacing: 14) {
                     Spacer(minLength: 0)

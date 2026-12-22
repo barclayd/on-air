@@ -121,6 +121,9 @@ final class KeyboardViewController: UIInputViewController {
         let snapshot = document == nil ? nil : context(of: proxy)
         if !insertion.revalidate(documentID: document, context: snapshot) {
             diagnostics?.record(.keyboard, .destinationChanged)
+            if model.state.phase == .finishing, let id = insertion.leaseID {
+                try? store?.clearKeyboardPresence(destinationID: id)
+            }
         } else if !loggedUnchangedInput {
             diagnostics?.record(.keyboard, .inputUnchanged)
             loggedUnchangedInput = true
@@ -174,10 +177,20 @@ final class KeyboardViewController: UIInputViewController {
         }
         if let destinationID = insertion.leaseID, Date().timeIntervalSince(lastLease) >= 0.20,
            pendingCommand?.action == .start || model.state.phase == .starting || model.state.phase == .recording {
-            do {
-                try store?.publishKeyboardPresence(KeyboardPresence(destinationID: destinationID))
-                lastLease = Date()
-            } catch { diagnostics?.record(.keyboard, .storageFailure) }
+            renewPresence(KeyboardPresence(destinationID: destinationID))
+        }
+        if let challenge = model.state.recoveryID, model.state.phase == .finishing,
+           let destination = insertion.destinationID, destination == model.state.destinationID,
+           Date().timeIntervalSince(lastLease) >= 0.20 {
+            let proxy = textDocumentProxy
+            if let document = documentID(of: proxy),
+               insertion.revalidate(documentID: document, context: context(of: proxy)) {
+                renewPresence(KeyboardPresence(destinationID: destination, recoveryID: challenge))
+            } else {
+                insertion.documentChanged()
+                try? store?.clearKeyboardPresence(destinationID: destination)
+                diagnostics?.record(.keyboard, .destinationChanged)
+            }
         }
         let latest = store?.result()
         if latest?.turnID != model.result?.turnID { model.result = latest }
@@ -207,6 +220,16 @@ final class KeyboardViewController: UIInputViewController {
             send(.start)
         }
     }
+    private func renewPresence(_ presence: KeyboardPresence) {
+        do {
+            try store?.publishKeyboardPresence(presence)
+            lastLease = Date()
+        } catch SessionStore.StoreError.busy {
+            // Leave lastLease unchanged so the next poll renews immediately.
+            diagnostics?.record(.keyboard, .storageBusy)
+        } catch { diagnostics?.record(.keyboard, .storageFailure) }
+    }
+
     private func leaveKeyboard() {
         autoListen = false; waitingForMicrophone = false
         if let destinationID = insertion.leaseID {
@@ -265,7 +288,15 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         do {
-            guard let claimed = try store.claim(result.turnID, explicit: explicit) else { return }
+            let claimed: TranscriptRecord
+            do {
+                guard let value = try store.claim(result.turnID, explicit: explicit) else { return }
+                claimed = value
+            } catch SessionStore.StoreError.busy where !explicit {
+                // No claim or insertion happened. Revalidate on the next poll.
+                diagnostics?.record(.keyboard, .storageBusy)
+                return
+            }
             // No async suspension between the destination check, claim and insertion.
             diagnostics?.record(.keyboard, explicit ? .manualInsertion : .insertionRequested)
             inserting = true

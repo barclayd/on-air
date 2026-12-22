@@ -24,6 +24,8 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     public var turnID: UUID?
     public var destinationID: UUID?
     public var acknowledgedCommand: UUID?
+    /// A new challenge for each retry. A recording heartbeat cannot approve a resend.
+    public var recoveryID: UUID?
     public var updatedAt: Date
     public var audioAt: Date?
     public var startedAt: Date?
@@ -157,8 +159,12 @@ public struct InsertionGuard: Sendable {
 public struct KeyboardPresence: Codable, Sendable {
     public let destinationID: UUID
     public let updatedAt: Date
-    public init(destinationID: UUID, now: Date = Date()) {
-        self.destinationID = destinationID; updatedAt = now
+    public let recoveryID: UUID?
+    public init(destinationID: UUID, now: Date = Date(), recoveryID: UUID? = nil) {
+        self.destinationID = destinationID; updatedAt = now; self.recoveryID = recoveryID
+    }
+    public func permitsRetry(_ destination: UUID, recoveryID: UUID, at now: Date = Date()) -> Bool {
+        self.recoveryID == recoveryID && permits(destination, at: now)
     }
     public func permits(_ destinationID: UUID, at now: Date = Date()) -> Bool {
         self.destinationID == destinationID && now.timeIntervalSince(updatedAt) >= -1 &&
