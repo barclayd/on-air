@@ -1,6 +1,13 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testPlaybackModeFollowsCaptureAndReleasesOnRestoreFailure() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-playback"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Playback restored or session released"].waitForExistence(timeout: 15))
+    }
+
     @MainActor func testModelsSwitchBetweenTurnsAndReplayOnlyCompletedRecordings() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-models"]

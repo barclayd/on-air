@@ -7,7 +7,25 @@ protocol AudioCapturing: AnyObject {
     var mailbox: AudioMailbox { get }
     var running: Bool { get }
     func start(collecting: Bool) throws
+    func setMode(_ mode: AVAudioSession.Mode) throws
     func stop()
+}
+
+extension AudioCapturing {
+    // Measurement mode also lowers playback from other apps. Tie it to
+    // sample collection, since the keyboard keeps its engine running when idle.
+    func setCollecting(_ collecting: Bool) {
+        if !collecting { mailbox.gate(false) }
+        guard running else { return }
+        do {
+            try setMode(collecting ? .measurement : .default)
+        } catch {
+            // Recording can use the default mode. If playback can't be
+            // restored, release the session and finish with the captured PCM.
+            if !collecting { stop(); return }
+        }
+        if collecting { mailbox.gate(true) }
+    }
 }
 
 @MainActor
@@ -17,18 +35,38 @@ final class AudioCapture: AudioCapturing {
     private var ownsSession = false
     var running: Bool { engine?.isRunning == true }
 
+    static func options(for outputs: [AVAudioSession.Port]) -> AVAudioSession.CategoryOptions {
+        var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP]
+        // playAndRecord can otherwise move speaker playback to the earpiece.
+        // Never override a headset or an external output.
+        if outputs.allSatisfy({ $0 == .builtInSpeaker || $0 == .builtInReceiver }) {
+            options.insert(.defaultToSpeaker)
+        }
+        return options
+    }
+
+    func setMode(_ mode: AVAudioSession.Mode) throws {
+        let session = AVAudioSession.sharedInstance()
+        guard ownsSession, session.mode != mode else { return }
+        try session.setMode(mode)
+        guard session.mode == mode else { throw CaptureError.unavailable }
+    }
+
+    static func configure(_ session: AVAudioSession, collecting: Bool) throws {
+        try session.setCategory(.playAndRecord, mode: collecting ? .measurement : .default,
+            options: options(for: session.currentRoute.outputs.map(\.portType)))
+    }
+
     func start(collecting: Bool) throws {
-        if running { mailbox.gate(collecting); return }
+        if running { setCollecting(collecting); return }
         // Release an engine stopped by an interruption before installing a new tap.
         if engine != nil { stop() }
         let session = AVAudioSession.sharedInstance()
         var candidate: AVAudioEngine?
         var installedTap = false
         do {
-            try session.setCategory(.playAndRecord, mode: .measurement,
-                options: [.mixWithOthers, .allowBluetoothHFP])
-            // Hardware preferences are advisory; the converter accepts the actual route.
-            try? session.setPreferredSampleRate(24_000)
+            try Self.configure(session, collecting: collecting)
+            // Keep the playback route's sample rate. Only captured PCM needs 24 kHz.
             try? session.setPreferredIOBufferDuration(0.02)
             try session.setActive(true)
             ownsSession = true

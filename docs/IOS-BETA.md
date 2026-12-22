@@ -116,7 +116,12 @@ its containing app, then the keyboard sends commands over protected shared stora
 Done closes the audio gate before transcription; the engine remains running for
 the next selection. Idle samples are discarded before PCM conversion, retention
 or networking. The orange iOS microphone indicator therefore remains visible.
-Background audio mixes with other apps instead of pausing their playback.
+On Air mixes with other apps. Only a recording uses
+[measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement),
+which can lower playback volume. Done restores the default mode before
+transcription, including during network recovery. Cancelling, switching away
+or locking the phone also ends measurement mode. If iOS refuses to restore
+the mode, On Air releases the session. Reopen On Air to prepare the microphone.
 There are no enable switches or session-duration controls.
 
 A terminated app or released audio session still needs a foreground start under
@@ -126,6 +131,14 @@ is used. An established session has no handoff expiry and is reused after Done,
 keyboard changes and locking. Background resumption, routes, battery impact and
 cross-app insertion still need physical-device checks. Active dictations and
 completed transcript delivery are each limited to five minutes.
+
+To check playback on a physical iPhone, start music through the built-in
+speaker and open On Air. Listen for the same volume while it is ready. Dictate
+into an empty draft, tap Done and check the volume as soon as the panel turns
+blue. Repeat, switching keyboards mid-recording. Confirm that selecting On Air
+again starts another recording. With headphones connected, check that playback
+stays on the headphones. The simulator checks session modes with synthetic
+input and an inactive audio session. It cannot measure the speaker level.
 
 The Shortcuts/Action Button intent and Control Centre button
 start or finish dictation through the containing app and require a Live Activity
@@ -212,7 +225,7 @@ still releases the engine on Done.
 
 The original simulator checks covered presentation and setup. The separate host check exercises actual keyboard insertion on the simulator. Startup failure/recovery and permission revocation use the production coordinator with controlled audio/network boundaries. Stale connection status preserves the last known consent and error; it never serves as proof of live capture. Optional Live Activity creation cannot block keyboard dictation. Native permission actions distinguish undecided, allowed and denied access.
 
-On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Try microphone again** prepares capture in the foreground; a call or another higher-priority audio session may need to finish first. Startup failure events in the shared report include only a numeric code and elapsed time.
+On an existing installation, Apple does not repeat a permission prompt that was already answered. Check **Setup → Microphone** for the current status. After a startup failure, **Reconnect microphone** prepares capture in the foreground. A call or another higher-priority audio session may need to finish first. Startup failure events in the shared report include only a numeric code and elapsed time.
 
 The initial development beta was installed on the paired iPhone Duo. Exact
 build availability and TestFlight delivery status are recorded on the

@@ -249,7 +249,7 @@ final class SessionCoordinator: ObservableObject {
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
         beginTranscription()
-        capture.mailbox.gate(true); publish()
+        capture.setCollecting(true); publish()
     }
     private func beginTranscription() {
         // Read once per turn. The keyboard only needs the resulting level.
@@ -262,10 +262,8 @@ final class SessionCoordinator: ObservableObject {
         // Drain the tail before closing the sample gate; no idle samples reach the socket.
         ingest(capture.mailbox.take())
         guard state.phase == .recording else { return }
-        // Keep the iOS audio session alive, as dictation keyboards must. The
-        // closed gate discards all idle samples before conversion or networking.
-        capture.mailbox.gate(false)
-        if !wantsReady { capture.stop() }
+        // Restore playback before waiting for transcription or network recovery.
+        endCapture()
         state.commandGeneration = UUID() // Reject any queued start from this turn.
         state.phase = .finishing; state.level = 0; publish()
         guard turnPCM.count >= 4_800 else { endFailedTurn("No speech detected"); return }
@@ -381,13 +379,17 @@ final class SessionCoordinator: ObservableObject {
             }
         }
     }
+    private func endCapture() {
+        if wantsReady { capture.setCollecting(false) }
+        else { capture.stop() }
+    }
+
     func cancel(expectedTurn: UUID? = nil) {
         guard expectedTurn == nil || expectedTurn == state.turnID else { return }
         if state.phase == .recording || state.phase == .starting { diagnostics?.record(.app, .cancelled) }
         state.commandGeneration = UUID()
         completion?.cancel(); completion = nil; transcriber.cancel()
-        capture.mailbox.gate(false)
-        if !wantsReady { capture.stop() }
+        endCapture()
         turnPCM.removeAll()
         state.turnID = nil; state.destinationID = nil; state.issue = nil
         try? store?.clearResult(); transcript = nil
@@ -423,7 +425,6 @@ final class SessionCoordinator: ObservableObject {
     // that turn, keep the sample gate closed and accept only a fresh start.
     private func endFailedTurn(_ message: String) {
         guard wantsReady, capture.running else { fail(message); return }
-        capture.mailbox.gate(false)
         turnPCM.removeAll()
         state.commandGeneration = UUID()
         state.turnID = nil; state.destinationID = nil; state.issue = message
@@ -432,7 +433,6 @@ final class SessionCoordinator: ObservableObject {
     }
 
     private func fail(_ message: String) {
-        capture.mailbox.gate(false)
         capture.stop(); wantsReady = false
         turnPCM.removeAll()
         transcriber.shutdown()
