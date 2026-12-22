@@ -208,7 +208,10 @@ final class SessionCoordinator: ObservableObject {
         }
         captureRequestedAt = Date()
         state.audioAt = nil
-        do { try capture.start(collecting: !readyOnly) }
+        do {
+            if readyOnly { try capture.start(collecting: false) }
+            else { try beginCapture() }
+        }
         catch {
             let failure = error as NSError
             diagnostics?.record(.app, .startFailed, since: captureRequestedAt, code: failure.code)
@@ -249,7 +252,29 @@ final class SessionCoordinator: ObservableObject {
         do { try store?.clearResult() } catch { fail("Could not prepare dictation. Try again."); return }
         transcript = nil
         beginTranscription()
-        capture.setCollecting(true); publish()
+        do { try beginCapture() }
+        catch { lostAudio(.startFailed); return }
+        publish()
+    }
+
+    private func beginCapture() throws {
+        // Sample the preference and primary playback only at the start of a turn.
+        // Preparing the keyboard must never pause another app.
+        if PlaybackPreference.load(defaults) == .pause, capture.primaryAudioPlaying {
+            if !capture.running { try capture.start(collecting: false) }
+            do {
+                try capture.requestPause()
+                diagnostics?.record(.app, .mediaPauseRequested)
+                capture.mailbox.gate(true)
+                return
+            } catch {
+                diagnostics?.record(.app, .mediaPauseUnavailable, code: (error as NSError).code)
+                // A rejected activation may still have changed the category.
+                if capture.isInterrupting || !capture.running { capture.stop() }
+            }
+        }
+        if capture.running { capture.setCollecting(true) }
+        else { try capture.start(collecting: true) }
     }
     private func beginTranscription() {
         // Read once per turn. The keyboard only needs the resulting level.
@@ -380,6 +405,20 @@ final class SessionCoordinator: ObservableObject {
         }
     }
     private func endCapture() {
+        if capture.isInterrupting {
+            // Switching back to mixing alone doesn't notify the interrupted
+            // player. Release first, then re-arm with the sample gate closed.
+            capture.stop()
+            diagnostics?.record(.app, .mediaResumeRequested)
+            if wantsReady, microphonePermission(), UIApplication.shared.isProtectedDataAvailable {
+                do { try capture.start(collecting: false) }
+                catch {
+                    // The completed turn can still be transcribed.
+                    diagnostics?.record(.app, .readyRestartFailed, code: (error as NSError).code)
+                }
+            }
+            return
+        }
         let wasDucking = capture.isDucking
         if wantsReady { capture.setCollecting(false) }
         else { capture.stop() }
@@ -523,7 +562,9 @@ final class SessionCoordinator: ObservableObject {
             lastLoggedPhase = state.phase
             if state.phase == .recording {
                 if capture.voiceProcessing { diagnostics?.record(.app, .voiceProcessingEnabled) }
-                diagnostics?.record(.app, capture.isDucking ? .duckingEnabled : .duckingUnavailable)
+                if !capture.isInterrupting {
+                    diagnostics?.record(.app, capture.isDucking ? .duckingEnabled : .duckingUnavailable)
+                }
                 if capture.echoCancelled { diagnostics?.record(.app, .echoCancellationEnabled) }
             }
             if let event = SessionDiagnostics.Event(rawValue: state.phase.rawValue) {

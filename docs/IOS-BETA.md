@@ -16,7 +16,7 @@ iPhone's device-only Keychain. No key belongs in the repository or build setting
    wave only appears during blue transcription. Reduce Motion keeps it still.
    After insertion the keyboard returns directly to typing. VoiceOver still
    announces delivery.
-   Choosing On Air again starts a new turn through the same background audio session.
+   Choosing On Air again starts a new turn.
 5. Repeated selection notifications from an unchanged message composer
    allow automatic insertion. If the host changes the field, edits the text,
    moves the cursor or cannot confirm the destination, the keyboard keeps
@@ -42,6 +42,19 @@ remembers the selected model, Live delay and Astra switch on this device.
 The keyboard, Shortcuts and Control Centre all use this choice. Change it
 between dictations. If the key lacks access to a model, choose another in
 Setup before recording again.
+
+## Music and videos
+
+Open **On Air → Setup → Other audio**. The choice applies to the next
+recording and stays on this iPhone.
+
+- **Pause** is the default. When iOS reports primary audio playing, On Air
+  requests an interruption for the recording. Done tells iOS that playback
+  can resume immediately, even while the transcript is pending. The player
+  decides whether to resume. Some apps need another tap on Play.
+- **Lower volume** keeps the audio playing and asks iOS to turn it down
+  while recording. On Air also uses this behaviour when iOS declines the
+  pause request or reports no primary playback.
 
 ## Tuning the red light
 
@@ -114,11 +127,17 @@ including with Full Access ([Apple keyboard capabilities](https://developer.appl
 background mode retains microphone capture to avoid switching apps per dictation.
 On Air uses the same architecture: finishing setup prepares an audio session in
 its containing app, then the keyboard sends commands over protected shared storage.
-Done closes the audio gate before transcription; the engine remains running for
-the next selection. Idle samples are discarded before PCM conversion, retention
+Done closes the audio gate before transcription. Idle samples are discarded before PCM conversion, retention
 or networking. The orange iOS microphone indicator therefore remains visible.
 
-On the built-in microphone and speaker, On Air uses
+The ready session always mixes with other apps. To pause primary playback
+On Air requests a nonmixing session. When recording ends, it stops the engine,
+[notifies interrupted apps](https://developer.apple.com/documentation/avfaudio/avaudiosession/setactiveoptions/notifyothersondeactivation)
+and prepares a mixing session again if the keyboard needs it. If iOS refuses
+to restart the microphone, the completed recording can still be transcribed.
+Open On Air to reconnect for a new turn.
+
+Lower volume keeps the engine running between turns. On the built-in microphone and speaker, On Air uses
 [Apple voice processing](https://developer.apple.com/videos/play/wwdc2023/10235/)
 for echo cancellation. It requests maximum attenuation of other apps while
 recording, including pauses, and minimum attenuation while ready or transcribing.
@@ -142,16 +161,19 @@ cross-app insertion still need physical-device checks. Active dictations and
 completed transcript delivery are each limited to five minutes.
 
 To check playback on a physical iPhone, start a spoken video through the
-built-in speaker and open On Air. Listen for the same volume while it is ready.
-Dictate into an empty draft. Check the video gets quieter during recording,
-returns to normal as soon as the panel turns blue and contributes no words to
-the draft. Repeat, switching keyboards mid-recording. Confirm that selecting On Air
+built-in speaker and open On Air. Confirm playback continues while it is ready.
+Dictate into an empty draft twice with each setting. Check for a pause or a
+volume drop during recording, resumption when the panel turns blue and no
+words from the video in the draft. Repeat, switching keyboards mid-recording. Confirm that selecting On Air
 again starts another recording. With headphones connected, check that playback
 stays on the headphones. The simulator checks the requested processing levels
 with synthetic input and the fallback options on an inactive audio session.
 It cannot measure the speaker level.
 
-Diagnostics record whether the session reports the request at recording start
+Diagnostics distinguish a pause request (`mediaPauseRequested`), a refused
+request (`mediaPauseUnavailable`), release (`mediaResumeRequested`) and a
+failed microphone restart (`readyRestartFailed`). For volume reduction they
+record whether the session reports the request at recording start
 (`duckingEnabled` or `duckingUnavailable`) and when it clears (`duckingEnded`).
 `voiceProcessingEnabled` indicates the voice-processing input node is active.
 `echoCancellationEnabled` indicates voice processing or active session echo cancellation.

@@ -1,6 +1,38 @@
 import XCTest
 
 final class PhoneUITests: XCTestCase {
+    @MainActor func testPauseReleasesBeforeTranscriptionAndFallsBackToLowerVolume() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
+        app.launchArguments = ["--check-pause"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pause released before transcription"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testPlaybackPreferenceDefaultsToPauseAndPersists() {
+        let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios")
+        let picker = app.buttons["settings.playback"]
+        func openSetup() {
+            app.launch()
+            app.buttons["Setup"].tap()
+            if !picker.waitForExistence(timeout: 1) || !picker.isHittable {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.68))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -285)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        openSetup()
+        XCTAssertTrue(picker.label.contains("Pause"))
+        picker.tap()
+        app.buttons["Lower volume"].tap()
+        app.terminate()
+        openSetup()
+        XCTAssertTrue(picker.label.contains("Lower volume"))
+        picker.tap()
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(picker.label.contains("Pause"))
+    }
+
     @MainActor func testDuckingFollowsCaptureAndReleasesOnRestoreFailure() {
         let app = XCUIApplication(bundleIdentifier: "com.danbarclay.onair.ios.fixture")
         app.launchArguments = ["--check-playback"]
@@ -76,8 +108,8 @@ final class PhoneUITests: XCTestCase {
             app.launch()
             app.buttons["Setup"].tap()
             let slider = app.sliders["settings.glow"]
-            XCTAssertTrue(slider.waitForExistence(timeout: 5))
-            if !slider.isHittable { app.swipeUp() }
+            // On the Duo the form creates the slider only once scrolled into view.
+            if !slider.waitForExistence(timeout: 1) || !slider.isHittable { app.swipeUp() }
             XCTAssertTrue(slider.wait(for: \.isHittable, toEqual: true, timeout: 5))
             return slider
         }

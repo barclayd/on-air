@@ -9,6 +9,7 @@ public struct SessionDiagnostics: Sendable {
         case keyboardShown, keyboardHidden, handoff, commandQueued, commandAcknowledged, commandReceived, commandTimeout
         case inputUnchanged, destinationChanged, startFailed, engineStopped, audioTimeout, audioOverflow
         case duckingEnabled, duckingUnavailable, duckingEnded, echoCancellationEnabled, voiceProcessingEnabled
+        case mediaPauseRequested, mediaPauseUnavailable, mediaResumeRequested, readyRestartFailed
         case leaseLost, interruption, routeChanged, locked, storageFailure
         case starting, ready, recording, finishing, failed, off, retry, cancelled
         case retryWaiting, retrySent, retryStopped, storageBusy

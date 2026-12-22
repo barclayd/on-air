@@ -38,6 +38,15 @@ private struct SyntheticAudioTap: @unchecked Sendable {
     // Exercise the real audio session options without activating the session
     // or opening a microphone. The input tap still uses synthetic samples.
     var inactiveSession: AVAudioSession?
+    var primaryAudioPlaying = false
+    var isInterrupting = false
+    var rejectPause = false
+    var releases = 0
+    func requestPause() throws {
+        if rejectPause { throw AudioCapture.CaptureError.unavailable }
+        if let inactiveSession { try AudioCapture.configurePause(on: inactiveSession) }
+        isInterrupting = true
+    }
     var isDucking = false
     var voiceProcessing = false
     var echoCancelled: Bool { voiceProcessing }
@@ -86,7 +95,10 @@ private struct SyntheticAudioTap: @unchecked Sendable {
             }
         }
     }
-    func stop() { stops += 1; isDucking = false; running = false; heartbeat?.cancel(); heartbeat = nil; mailbox.gate(false) }
+    func stop() {
+        if isInterrupting { releases += 1; isInterrupting = false }
+        stops += 1; isDucking = false; running = false; heartbeat?.cancel(); heartbeat = nil; mailbox.gate(false)
+    }
 }
 
 @MainActor private final class FixtureTranscriber: Transcribing {
@@ -166,6 +178,9 @@ struct FixtureScreen: View {
                 }
                 if ProcessInfo.processInfo.arguments.contains("--check-playback") {
                     await checkPlayback()
+                }
+                if ProcessInfo.processInfo.arguments.contains("--check-pause") {
+                    await checkPause()
                 }
                 if ProcessInfo.processInfo.arguments.contains("--check-keyboard-session") ||
                    ProcessInfo.processInfo.arguments.contains("--preview-keyboard-session") {
@@ -272,6 +287,67 @@ struct FixtureScreen: View {
 }
 
 extension FixtureScreen {
+    @MainActor private func checkPause() async {
+        let name = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: directory) }
+        do {
+            let store = try SessionStore(directory: directory)
+            let capture = FixtureCapture(), client = FixtureTranscriber()
+            let audio = AVAudioSession.sharedInstance()
+            capture.inactiveSession = audio
+            capture.primaryAudioPlaying = true
+            let session = SessionCoordinator(store: store, capture: capture, defaults: defaults, defaultMode: .low,
+                makeTranscriber: { _ in client }, validateKey: {},
+                microphonePermission: { true }, systemIntegration: false)
+            defer { session.turnOff() }
+            await session.activateReady()
+            try await session.waitForPhase(.ready)
+            guard !capture.isInterrupting, audio.categoryOptions.contains(.mixWithOthers) else { return }
+
+            // The first turn uses the default. Changing preferences mid-turn
+            // must not strand the player or affect a recording in progress.
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            guard capture.isInterrupting, audio.categoryOptions.isDisjoint(with: [.mixWithOthers, .duckOthers]) else { return }
+            defaults.set(PlaybackPreference.lowerVolume.rawValue, forKey: PlaybackPreference.key)
+            session.finish()
+            guard session.state.phase == .finishing, capture.releases == 1, capture.running,
+                  audio.categoryOptions.contains(.mixWithOthers), !capture.isDucking else { return }
+            for _ in 0..<40 where client.result == nil { try await Task.sleep(for: .milliseconds(25)) }
+            client.complete()
+            try await session.waitForPhase(.ready)
+
+            for fallback in [false, true] {
+                capture.rejectPause = fallback
+                if fallback { defaults.removeObject(forKey: PlaybackPreference.key) }
+                await session.startDictation()
+                try await session.waitForPhase(.recording)
+                guard capture.isDucking, !capture.isInterrupting else { return }
+                session.cancel()
+                guard !capture.isDucking, capture.releases == 1 else { return }
+            }
+            capture.rejectPause = false
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            session.cancel()
+            guard capture.releases == 2, capture.running, !capture.isInterrupting else { return }
+
+            // A failed background reactivation must not cost the finished turn.
+            await session.startDictation()
+            try await session.waitForPhase(.recording)
+            capture.startupError = AudioCapture.CaptureError.unavailable
+            session.finish()
+            guard capture.releases == 3, !capture.running, session.state.phase == .finishing else { return }
+            for _ in 0..<40 where client.result == nil { try await Task.sleep(for: .milliseconds(25)) }
+            client.complete()
+            try await session.waitForPhase(.off)
+            guard store.result() != nil else { return }
+            audioStatus = "Pause released before transcription"
+        } catch { audioStatus = "Pause check failed" }
+    }
+
     @MainActor private func checkPlayback() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

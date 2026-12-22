@@ -2,6 +2,15 @@ import AVFAudio
 import Foundation
 import OnAirCore
 
+enum PlaybackPreference: String {
+    case pause, lowerVolume
+    static let key = "dictation.playback"
+
+    static func load(_ defaults: UserDefaults) -> Self {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .pause
+    }
+}
+
 @MainActor
 protocol AudioCapturing: AnyObject {
     var mailbox: AudioMailbox { get }
@@ -10,6 +19,9 @@ protocol AudioCapturing: AnyObject {
     var isDucking: Bool { get }
     var echoCancelled: Bool { get }
     var voiceProcessing: Bool { get }
+    var primaryAudioPlaying: Bool { get }
+    var isInterrupting: Bool { get }
+    func requestPause() throws
     func setDucking(_ enabled: Bool) throws
     func stop()
 }
@@ -37,6 +49,31 @@ final class AudioCapture: AudioCapturing {
     private var engine: AVAudioEngine?
     private var ownsSession = false
     var running: Bool { engine?.isRunning == true }
+    var primaryAudioPlaying: Bool { AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint }
+    var isInterrupting: Bool {
+        ownsSession && !AVAudioSession.sharedInstance().categoryOptions.contains(.mixWithOthers)
+    }
+
+    static func configurePause(on session: AVAudioSession) throws {
+        // Both ducking and spoken-audio interruption imply mixing. Keep the
+        // current route and voice processing mode when requesting exclusivity.
+        var options = session.categoryOptions
+        options.subtract([.duckOthers, .interruptSpokenAudioAndMixWithOthers, .mixWithOthers])
+        try session.setCategory(.playAndRecord, mode: session.mode, options: options)
+        guard !session.categoryOptions.contains(.mixWithOthers) else { throw CaptureError.unavailable }
+    }
+
+    func requestPause() throws {
+        guard ownsSession, running else { throw CaptureError.unavailable }
+        let session = AVAudioSession.sharedInstance()
+        try Self.configurePause(on: session)
+        try session.setActive(true)
+        guard isInterrupting, running else { throw CaptureError.unavailable }
+        // Mixable sounds can continue even when the main player pauses.
+        if let input = engine?.inputNode, input.isVoiceProcessingEnabled {
+            try? Self.setVoiceDucking(true, on: input)
+        }
+    }
 
     static func options(for outputs: [AVAudioSession.Port]) -> AVAudioSession.CategoryOptions {
         var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP]
