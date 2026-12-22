@@ -202,7 +202,23 @@ struct FocusRecoveryIntegration {
         try await wait { state(editor)["first"] as? String == "Returned manually." }
         print("PASS: clicking away and back preserves the captured destination")
 
+        for moveFocus in [false, true] {
+            let typing = try await focusEditor(text: "Before  after", selection: [7, 0])
+            try typeX(into: processes[0])
+            try await wait { state(editor)["first"] as? String == "Before x after" }
+            try await Task.sleep(for: .milliseconds(180))
+            if moveFocus { try await stealFocus() }
+            typing.recordingEnded()
+            try require(await inserter.insert(" dictation", into: typing), "Typing during a hold prevented insertion")
+            typing.stopMonitoring()
+            try require(state(editor)["first"] as? String == "Before x dictation after", "Insertion did not preserve the typed edit and caret")
+            try require(state(distraction)["first"] as? String == "", "Transcript escaped to the other app")
+            try require(ClipboardSnapshot.capture(.general)?.items == clipboard.items, "Clipboard changed after typing during a hold")
+            print("PASS: typing during a hold preserves the edit and pastes once at the original field's caret (focus moved: \(moveFocus))")
+        }
+
         let edited = try await focusEditor(text: "Typed: ")
+        edited.recordingEnded()
         try typeX(into: processes[0])
         try await wait { state(editor)["first"] as? String == "Typed: x" }
         try await Task.sleep(for: .milliseconds(180))
@@ -210,7 +226,7 @@ struct FocusRecoveryIntegration {
         try require(!(await inserter.insert("Must not paste.", into: edited)), "Changed content was overwritten")
         edited.stopMonitoring()
         try require(state(editor)["first"] as? String == "Typed: x", "Existing edited content changed")
-        print("PASS: actual keyboard input in the original field still prevents a late paste")
+        print("PASS: typing in the original field after release prevents a late paste")
 
         let changedSelection = try await focusEditor(text: "Before words after", selection: [7, 5])
         try await command(editor, ["action": "replaceSelectedText"])

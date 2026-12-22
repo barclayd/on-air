@@ -26,7 +26,7 @@ protocol DestinationAccess: AnyObject {
     func pasteSnapshot() -> PasteSnapshot?
     func requestFocus() -> Bool
     func focusOriginalField()
-    func observe(change: @escaping () -> Void, interaction: @escaping () -> Void)
+    func observe(change: @escaping () -> Void, interaction: @escaping (DestinationInteraction) -> Void)
     func stopObserving()
 }
 
@@ -36,6 +36,7 @@ extension DestinationAccess {
 }
 
 enum DestinationCondition: String { case ready, interrupted, unverified, unavailable }
+enum DestinationInteraction { case navigation, caretInput, unverifiedInput }
 
 /// Only for a single, already prepared paste. Never keep the text or compare
 /// against Fn-down, when a terminal or live document may still be changing.
@@ -68,7 +69,7 @@ struct DestinationSelectionSnapshot {
 
     func rejection(currentRange: () -> CFRange?, selectedText: () -> SHA256.Digest?) -> String? {
         guard let range else { return nil }
-        guard let current = currentRange() else { return "selection_unreadable" }
+        guard let current = currentRange(), current.location >= 0, current.length >= 0 else { return "selection_unreadable" }
         guard range.length > 0 || current.length > 0 else { return nil }
         guard range.location == current.location, range.length == current.length else { return "selection_changed" }
         guard let original = self.selectedText, let currentText = selectedText() else { return "selected_text_unreadable" }
@@ -82,6 +83,7 @@ final class DictationDestination {
     private(set) var condition: DestinationCondition = .unavailable
     private var changed = false
     private var invalidated = false
+    private var recording = true
     private var interactionCount = 0
     private var preparedAtInteraction: Int?
     private var interruptedAfterPreparation = false
@@ -98,9 +100,15 @@ final class DictationDestination {
     var canRestore: Bool { !invalidated && access.canRestore }
 
     private func startMonitoring() {
-        access.observe(change: { [weak self] in self?.refresh() }, interaction: { [weak self] in
+        access.observe(change: { [weak self] in self?.refresh() }, interaction: { [weak self] input in
             guard let self else { return }
             self.interactionCount += 1
+            // A key during a hold can move the caret. Recheck the original field
+            // and selection below. Never follow edits into a later message.
+            if input == .unverifiedInput || (input == .caretInput && !self.recording) {
+                self.changed = true
+                DictationDiagnostics.record("Destination disqualified by keyboard input: recording=\(self.recording)")
+            }
             self.refresh()
         })
     }
@@ -119,6 +127,7 @@ final class DictationDestination {
         }
     }
 
+    func recordingEnded() { recording = false }
     func stopMonitoring() { access.stopObserving() }
     func invalidate() { invalidated = true; preparedAtInteraction = nil; stopMonitoring() }
 
@@ -210,20 +219,19 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
     private let window: AXUIElement?
     private let role: String
     private let selection: DestinationSelectionSnapshot
-    private var inputInOriginalField = false
     private var observer: AXObserver?
     private var poll: Timer?
     private var globalInput: Any?
     private var localInput: Any?
     private var change: (() -> Void)?
-    private var interaction: (() -> Void)?
+    private var interaction: ((DestinationInteraction) -> Void)?
     private let reader: DestinationAXReader
     private let diagnosticID = UUID().uuidString
     private var issue = "captured"
     private var reportedState: String?
 
     var diagnosticDescription: String {
-        "id=\(diagnosticID) app=\(application.bundleIdentifier ?? "unknown") pid=\(processIdentifier) reason=\(issue) ax=\(reader.lastFailure ?? "none") window=\(window != nil) selection=\(selection.range != nil) replacement=\((selection.range?.length ?? 0) > 0) targetInput=\(inputInOriginalField)"
+        "id=\(diagnosticID) app=\(application.bundleIdentifier ?? "unknown") pid=\(processIdentifier) reason=\(issue) ax=\(reader.lastFailure ?? "none") window=\(window != nil) selection=\(selection.range != nil) replacement=\((selection.range?.length ?? 0) > 0)"
     }
 
     static func capture() -> SystemDestinationAccess? {
@@ -262,7 +270,6 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
         reader.lastError = nil
         guard AXIsProcessTrusted() else { return reject("accessibility_not_trusted") }
         guard !application.isTerminated else { return reject("application_terminated") }
-        guard !inputInOriginalField else { return reject("input_in_original_field") }
         let currentRole = reader.string(element, kAXRoleAttribute)
         guard !currentRole.isEmpty else { return reject("target_role_unreadable") }
         guard currentRole == role else { return reject("target_role_changed") }
@@ -340,7 +347,7 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
         DictationDiagnostics.record("Destination focus request: id=\(diagnosticID) raiseAX=\(raised.rawValue) mainAX=\(main.rawValue) focusAX=\(focused.rawValue)")
     }
 
-    func observe(change: @escaping () -> Void, interaction: @escaping () -> Void) {
+    func observe(change: @escaping () -> Void, interaction: @escaping (DestinationInteraction) -> Void) {
         stopObserving()
         self.change = change
         self.interaction = interaction
@@ -385,16 +392,20 @@ final class SystemDestinationAccess: NSObject, DestinationAccess {
     private func observedInput(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 9,
            event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.pasteEventID { return }
-        // Keyboard input into the original field changes the user's editing
-        // context. Background app updates and navigation elsewhere do not.
+        // Only allow an edit when we can identify the original field and it
+        // started with a caret. targetIsUsable rechecks the live selection.
+        var input = DestinationInteraction.navigation
         if event.type == .keyDown, application.isActive,
            NSWorkspace.shared.frontmostApplication?.processIdentifier == processIdentifier {
-            let focused = reader.axElement(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
-            if focused.map({ CFEqual($0, element) }) != false {
-                inputInOriginalField = true
+            if let focused = reader.axElement(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) {
+                if CFEqual(focused, element) {
+                    input = window != nil && selection.range?.length == 0 ? .caretInput : .unverifiedInput
+                }
+            } else {
+                input = .unverifiedInput
             }
         }
-        interaction?()
+        interaction?(input)
     }
 
     func stopObserving() {
