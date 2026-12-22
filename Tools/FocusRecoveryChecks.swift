@@ -28,6 +28,8 @@ enum FocusRecoveryChecks {
                    "A new selection cannot turn a caret insertion into replacement")
         try expect(caret.rejection(currentRange: { nil }, selectedText: { nil }) == "selection_unreadable",
                    "An unreadable previously captured selection is not considered verified")
+        try expect(caret.rejection(currentRange: { CFRange(location: kCFNotFound, length: 0) }, selectedText: { nil }) == "selection_unreadable",
+                   "An unknown insertion point must not receive an edit")
         let replacement = DestinationSelectionSnapshot(range: CFRange(location: 10, length: 5), selectedText: { digest("words") })
         try expect(replacement.rejection(currentRange: { CFRange(location: 10, length: 5) }, selectedText: { digest("words") }) == nil,
                    "An unchanged original selection can still be replaced")
@@ -87,7 +89,7 @@ enum FocusRecoveryChecks {
             target.snapshot = nil
         }
         try await paste("Do not paste twice after new input", posts: 1, delivered: false) { target, wait in
-            if wait == 2 { target.interaction?() }
+            if wait == 2 { target.interaction?(.navigation) }
         }
         try await paste("A round trip through another field disallows replay", posts: 1, delivered: false) { target, _ in
             target.move(.interrupted)
@@ -135,6 +137,25 @@ enum FocusRecoveryChecks {
         try expect(ready.isReadyForInsertion() && normal.requests == 0, "Normal dictation never activates another app")
         ready.invalidate()
 
+        let (typing, dictated) = fixture()
+        typing.interaction?(.caretInput)
+        typing.interaction?(.caretInput)
+        dictated.recordingEnded()
+        try expect(await dictated.prepare() && dictated.isReadyForInsertion(), "Typing during a hold preserves a verified insertion point")
+        dictated.invalidate()
+
+        let (uncertain, unknownInput) = fixture()
+        uncertain.interaction?(.unverifiedInput)
+        unknownInput.recordingEnded()
+        try expect(!(await unknownInput.prepare()), "Unverified typing cannot cause a replacement")
+        unknownInput.invalidate()
+
+        let (later, newMessage) = fixture()
+        newMessage.recordingEnded()
+        later.interaction?(.caretInput)
+        try expect(!(await newMessage.prepare()), "A new edit after release protects the next message")
+        newMessage.invalidate()
+
         let (stolen, interrupted) = fixture()
         stolen.move(.interrupted)
         try expect(interrupted.needsAttention, "Focus loss is tracked while recording")
@@ -165,7 +186,7 @@ enum FocusRecoveryChecks {
         timeout.invalidate()
 
         let (moved, deliberate) = fixture()
-        moved.interaction?()
+        moved.interaction?(.navigation)
         moved.move(.interrupted)
         moved.onRequest = { moved.move(.ready) }
         try expect(await deliberate.prepare(), "Earlier navigation does not retarget the captured dictation")
@@ -173,7 +194,7 @@ enum FocusRecoveryChecks {
         deliberate.invalidate()
 
         let (clicked, clickedAway) = fixture()
-        clicked.interaction?()
+        clicked.interaction?(.navigation)
         clicked.move(.interrupted)
         try expect(clicked.requests == 0, "Clicking away does not restore focus while recording")
         clicked.onRequest = { clicked.move(.ready) }
@@ -182,13 +203,13 @@ enum FocusRecoveryChecks {
         clickedAway.invalidate()
 
         let (menuInput, stillFocused) = fixture()
-        menuInput.interaction?()
+        menuInput.interaction?(.navigation)
         try expect(await stillFocused.prepare(), "Menu interaction does not block an unchanged, still-focused destination")
         try expect(menuInput.requests == 0, "An unchanged field needs no activation after menu interaction")
         stillFocused.invalidate()
 
         let (field, differentField) = fixture()
-        field.interaction?()
+        field.interaction?(.navigation)
         field.move(.interrupted)
         field.move(.ready)
         try expect(await differentField.prepare(), "Clicking away and back preserves the original destination")
@@ -211,7 +232,7 @@ enum FocusRecoveryChecks {
 
         let (racing, race) = fixture()
         racing.move(.interrupted)
-        racing.onRequest = { racing.current = .ready; racing.interaction?() }
+        racing.onRequest = { racing.current = .ready; racing.interaction?(.navigation) }
         try expect(!(await race.prepare()), "Input during restoration aborts delivery even when focus is restored")
         race.invalidate()
 
@@ -236,7 +257,7 @@ enum FocusRecoveryChecks {
         late.current = .interrupted // No notification: final synchronous validation still catches it.
         try expect(!recheck.isReadyForInsertion(), "Focus loss after preparation prevents event delivery")
         late.current = .ready
-        late.interaction?()
+        late.interaction?(.navigation)
         try expect(!recheck.isReadyForInsertion(), "Late input invalidates a prepared insertion")
         recheck.invalidate()
 
@@ -279,13 +300,13 @@ private final class FocusAccessFixture: DestinationAccess {
     var requests = 0
     var focusAttempts = 0
     var changed: (() -> Void)?
-    var interaction: (() -> Void)?
+    var interaction: ((DestinationInteraction) -> Void)?
     var onRequest: (() -> Void)?
     var canRestore: Bool { restorable }
     func condition() -> DestinationCondition { current }
     func requestFocus() -> Bool { requests += 1; onRequest?(); return true }
     func move(_ value: DestinationCondition) { current = value; changed?() }
     func focusOriginalField() { focusAttempts += 1 }
-    func observe(change: @escaping () -> Void, interaction: @escaping () -> Void) { changed = change; self.interaction = interaction }
+    func observe(change: @escaping () -> Void, interaction: @escaping (DestinationInteraction) -> Void) { changed = change; self.interaction = interaction }
     func stopObserving() { changed = nil; interaction = nil }
 }

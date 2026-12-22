@@ -64,23 +64,24 @@ final class OnboardingAnimationE2ETests: XCTestCase {
         XCTAssertLessThan(pixelDifference(idle, try capture("reduced-settled")), 0.001)
     }
 
-    func testShortcutCancellationAndSleepCannotLeaveTheReadyScreenPressed() throws {
+    func testMissedReleaseAfterAnotherKeyAndSleepResetTheReadyScreen() throws {
         try ready(reducedMotion: true)
         let idle = try capture("idle")
+        try app.send("transcription", ["delay": 0.1])
         try app.down()
         try app.wait("first hold") { $0.bool("meterRunning") && $0.number("presence") == 1 }
         try app.send("key", ["type": "keyDown", "code": 123]) // fn + left arrow
         try app.send("physicalRelease") // exercise the missed-release watchdog
-        try app.wait("shortcut discarded") { $0.idle }
-        XCTAssertEqual(try app.send("snapshot").number("transcriptionFinishes"), 0)
-        XCTAssertLessThan(pixelDifference(idle, try capture("after-shortcut")), 0.001)
+        try app.wait("watchdog finishes dictation") { $0.idle && $0.number("pasteCount") == 1 }
+        XCTAssertEqual(try app.send("snapshot").number("transcriptionFinishes"), 1)
+        XCTAssertLessThan(pixelDifference(idle, try capture("after-watchdog")), 0.001)
         try app.down()
         try app.wait("second hold") { $0.bool("meterRunning") && $0.number("presence") == 1 }
         try app.send("lifecycle", ["notification": "sleep"])
         try app.wait("sleep cancels the capture") { $0.idle }
         XCTAssertLessThan(pixelDifference(idle, try capture("after-sleep")), 0.001)
         XCTAssertEqual(try app.send("snapshot").number("starts"), 2)
-        XCTAssertEqual(try app.send("snapshot").number("transcriptionFinishes"), 0)
+        XCTAssertEqual(try app.send("snapshot").number("transcriptionFinishes"), 1)
     }
 
     func testClosingReadyWindowDuringAHoldLeavesFnInControl() throws {

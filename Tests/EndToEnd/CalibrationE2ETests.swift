@@ -60,6 +60,8 @@ final class CalibrationE2ETests: XCTestCase {
         XCTAssertEqual(try app.send("useFile").raw["mode"] as? String, "astraThinking")
         try app.down()
         try app.remains("recording one take", for: 0.3) { $0.bool("meterRunning") && $0.number("starts") == 1 }
+        try app.send("key", ["code": 59, "modifiers": ["control"]])
+        try app.send("key", ["code": 59])
         try app.up()
         let result = try app.wait("three answers") { $0.raw["calibration"] as? String == "review" }
         XCTAssertEqual(result.number("calibrationFinishes"), 1)

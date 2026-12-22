@@ -24,6 +24,34 @@ final class FocusRecoveryE2ETests: XCTestCase {
         _ = try recovered()
     }
 
+    func testTypingDuringHoldAndMovingFocusPastesOnceInOriginalField() throws {
+        try launch()
+        try hold()
+        try app.send("key", ["code": 0, "type": "keyDown"])
+        try app.send("caretInput")
+        try app.send("focus", ["field": 1])
+        try app.up()
+        let result = try app.wait("original field receives transcript") { $0.idle }
+        XCTAssertEqual(result.number("transcriptionFinishes"), 1)
+        XCTAssertEqual(result.raw["pastedFields"] as? [Int], [0])
+        XCTAssertEqual(result.number("restorationRequests"), 1)
+        XCTAssertEqual(result.number("pendingTranscriptCount"), 0)
+    }
+
+    func testEditingAfterReleaseProtectsTheNewMessage() throws {
+        try launch()
+        try app.send("transcription", ["delay": 0.5, "text": "Keep these words."])
+        try hold()
+        try app.up()
+        try app.send("caretInput")
+        let result = try recovered()
+        XCTAssertEqual(result.number("transcriptionFinishes"), 1)
+        XCTAssertEqual(result.number("pasteCount"), 0)
+        let copied = try app.send("copy")
+        XCTAssertEqual(copied.raw["copiedText"] as? String, "Keep these words.")
+        XCTAssertEqual(copied.number("pendingTranscriptCount"), 0)
+    }
+
     func testExternalFocusTheftDuringHoldRestoresOriginalFieldWithoutChangingUI() throws {
         try launch()
         try hold()

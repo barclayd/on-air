@@ -11,7 +11,7 @@ The initial delivery was a visual prototype. On 3 October 2026 the user explicit
 - The film's title cards, captions, fn illustration, demo Notes window, and word-by-word typing are presentation elements, not app UI.
 - Keep the overlay on the destination app's display, chosen at fn-down. No mouse interception or focus stealing.
 - One active dictation at a time. Fn-down and fn-up are the only recording controls; no Escape, toggle, or buttons.
-- If another key is used during a hold, let the shortcut work normally and discard on fn release.
+- Treat Control, Option, Command or Shift already held at fn-down as a shortcut. Later keys pass through normally and preserve the ongoing recording, including during calibration.
 - Follow the microphone selected in macOS; keep the chosen input fixed for the hold.
 - Native onboarding uses the supplied dark permission-card and blue-checkmark design, adapted to the real prerequisites. It is dismissible and available again from the menu bar and Settings.
 
@@ -29,7 +29,7 @@ The initial delivery was a visual prototype. On 3 October 2026 the user explicit
 - Begin with OpenAI `gpt-live-transcribe` and `gpt-transcribe` benchmarks; another provider is allowed if the evidence favours it. Select model and delay from measurements.
 - Keep the transcription connection ready while On Air runs. The microphone stays off between fn holds.
 - Auto-paste only a completed transcript, never accumulated partial text on a deadline.
-- Fn-down fixes the original app, window, input and selection as the destination for that dictation. Clicking elsewhere while recording or waiting for the transcript must not retarget it or discard the words. Restore and verify the captured destination only after release, when the final transcript is ready. If the original contents/selection changed, the field closed, or fresh input interrupts restoration, keep the result in the existing temporary Copy queue; never paste into the newly focused field. This supersedes the 1.0.5 rule that deliberately navigating away blocked restoration.
+- Fn-down fixes the original app, window and field for that dictation. Allow typing during a hold at a verified caret. Preserve those edits and use the current caret when the transcript is ready. Restore focus only after release and recheck the target before pasting. Protect replacement selections, uncertain targets, new typing in the original field after release and any interaction during restoration by keeping the result in the temporary Copy queue. Never paste into a different field.
 - Preserve clipboard contents around pasting; don't overwrite a newer clipboard change when restoring.
 - If a complete clipboard snapshot is unavailable or exceeds 32 MiB, try Unicode keyboard input for single-line text, leaving the clipboard untouched. Recheck the original destination and released modifiers before posting to that application. Newlines/control characters and unsupported payloads retain the existing Copy fallback. This is a delivery fallback, not a transcript rewrite.
 - On transcription failure, retain only the failed clip in memory for up to five minutes. Offer Retry transcription, which does not activate the microphone. Clear it after success, a new dictation, or quitting. Never persist audio to disk.

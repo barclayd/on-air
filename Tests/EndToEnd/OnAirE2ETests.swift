@@ -125,38 +125,59 @@ final class OnAirE2ETests: XCTestCase {
         XCTAssertEqual(state.number("passedThroughEvents"), 9)
     }
 
-    func testOtherKeysPassThroughAndDiscardOnlyOnFnRelease() throws {
+    func testControlDuringDictationPreservesAudioAcrossModels() throws {
         try launch()
-        for code in [123, 122, 51, 53, 0] { // arrow, F1, Delete, Escape, A
+        try app.send("transcription", ["delay": 0.1])
+        for (index, mode) in ["low", "file", "astraThinking"].enumerated() {
+            try app.send("selectMode", ["mode": mode])
             try startHold()
-            try app.wait("hold beyond tap threshold") { $0.number("presence") > 0.9 }
-            let before = try app.send("snapshot")
-            let shortcut = try app.send("key", ["code": code, "type": "keyDown"])
-            XCTAssertTrue(shortcut.bool("listening"), "Even Escape must not end the hold")
-            XCTAssertTrue(shortcut.bool("meterRunning"))
-            XCTAssertEqual(shortcut.number("passedThroughEvents"), before.number("passedThroughEvents") + 1)
-            let released = try app.up()
-            XCTAssertEqual(released.number("processing"), 0)
-            XCTAssertEqual(released.number("wave"), 0)
-            try app.wait("shortcut discarded", timeout: 1) { $0.idle }
+            let before = try app.wait("recording before Control") { $0.number("presence") > 0.9 }
+            try app.send("key", ["code": 59, "modifiers": ["control"]])
+            let after = try app.send("key", ["code": 59])
+            XCTAssertEqual(after.number("passedThroughEvents"), before.number("passedThroughEvents") + 2)
+            try app.remains("same capture continues after Control", for: 0.2) {
+                $0.bool("meterRunning") && $0.number("starts") == Double(index + 1)
+                    && $0.number("stops") == Double(index) && $0.number("pasteCount") == Double(index)
+            }
+            try app.up()
+            let result = try app.wait("one final transcript") { $0.idle }
+            XCTAssertEqual(result.number("stops"), Double(index + 1))
+            XCTAssertEqual(result.number("transcriptionFinishes"), 1)
+            XCTAssertEqual(result.number("transcriptionRetries"), Double(index))
+            XCTAssertEqual(result.number("pasteCount"), Double(index + 1))
+            XCTAssertGreaterThan(result.number("transcriptionBytes"), 9600)
         }
     }
 
-    func testExistingAndNewModifiersDiscardOnRelease() throws {
+    func testOtherKeysPassThroughWithoutCancellingAnActiveHold() throws {
+        try launch()
+        try app.send("transcription", ["delay": 0.1])
+        try startHold()
+        try app.wait("hold beyond tap threshold") { $0.number("presence") > 0.9 }
+        for code in [123, 122, 51, 53, 0] { // arrow, F1, Delete, Escape, A
+            let before = try app.send("snapshot")
+            let key = try app.send("key", ["code": code, "type": "keyDown"])
+            XCTAssertTrue(key.bool("listening"))
+            XCTAssertTrue(key.bool("meterRunning"))
+            XCTAssertEqual(key.number("passedThroughEvents"), before.number("passedThroughEvents") + 1)
+        }
+        try app.up()
+        let result = try app.wait("finished after other keys") { $0.idle }
+        XCTAssertEqual(result.number("transcriptionFinishes"), 1)
+        XCTAssertEqual(result.number("starts"), 1)
+        XCTAssertEqual(result.number("stops"), 1)
+    }
+
+    func testModifierHeldBeforeFnStillCountsAsAShortcut() throws {
         try launch()
         for modifier in ["shift", "command", "option", "control"] {
             try app.down(modifiers: [modifier])
             try app.wait("held with modifier") { $0.number("presence") > 0.7 }
-            let release = try app.up()
-            XCTAssertEqual(release.number("processing"), 0)
-            try app.wait("modified hold discarded", timeout: 1) { $0.idle }
+            try app.up()
+            let result = try app.wait("modified hold discarded", timeout: 1) { $0.idle }
+            XCTAssertEqual(result.number("transcriptionFinishes"), 0)
+            XCTAssertEqual(result.number("pasteCount"), 0)
         }
-        try startHold()
-        try app.wait("hold beyond tap threshold") { $0.number("presence") > 0.9 }
-        try app.send("key", ["code": 56, "modifiers": ["shift"]])
-        let release = try app.up()
-        XCTAssertEqual(release.number("wave"), 0)
-        try app.wait("new modifier discarded", timeout: 1) { $0.idle }
     }
 
     func testWatchdogRecoversMissingFnUpEvent() throws {

@@ -281,8 +281,9 @@ final class EndToEndBridge {
             insertion.interrupt(restores: command["restores"] as? Bool ?? true)
         case "destinationClosed": insertion.accesses.last?.available = false; insertion.accesses.last?.changed?()
         case "destinationEdited": insertion.accesses.last?.unchanged = false; insertion.accesses.last?.changed?()
-        case "userInteraction": insertion.accesses.last?.interaction?()
-        case "pointerInteraction": insertion.accesses.last?.interaction?()
+        case "caretInput": insertion.accesses.last?.interaction?(.caretInput)
+        case "userInteraction": insertion.accesses.last?.interaction?(.navigation)
+        case "pointerInteraction": insertion.accesses.last?.interaction?(.navigation)
         case "copyFailure": insertion.copySucceeds = !(command["fail"] as? Bool ?? true)
         case "copy": controller.copyTranscript()
         case "retry": controller.retryTranscription()
@@ -624,7 +625,7 @@ final class FixtureDestinationAccess: DestinationAccess {
     var restores = true
     var restorationRequests = 0
     var changed: (() -> Void)?
-    var interaction: (() -> Void)?
+    var interaction: ((DestinationInteraction) -> Void)?
     init(owner: FixtureInserter, original: Int) { self.owner = owner; self.original = original }
     var canRestore: Bool { available && unchanged }
     func condition() -> DestinationCondition {
@@ -638,7 +639,7 @@ final class FixtureDestinationAccess: DestinationAccess {
         return true
     }
     func focusOriginalField() {}
-    func observe(change: @escaping () -> Void, interaction: @escaping () -> Void) {
+    func observe(change: @escaping () -> Void, interaction: @escaping (DestinationInteraction) -> Void) {
         self.changed = change; self.interaction = interaction
     }
     func stopObserving() { changed = nil; interaction = nil }

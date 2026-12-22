@@ -5,14 +5,14 @@ import AppKit
 @MainActor
 final class FunctionKeyMonitor {
     var onPress: (() -> Void)?
-    var onRelease: ((_ usedWithAnotherKey: Bool) -> Void)?
+    var onRelease: ((_ startedWithModifier: Bool) -> Void)?
 
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var releaseWatchdog: Timer?
     private var permissionWatchdog: Timer?
     private var isHeld = false
-    private var usedWithAnotherKey = false
+    private var startedWithModifier = false
     private let accessibilityTrusted: () -> Bool
     private let functionHeld: () -> Bool
     private let observesGlobalEvents: Bool
@@ -51,7 +51,7 @@ final class FunctionKeyMonitor {
     }
 
     private func installMonitors() {
-        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
+        let mask: NSEvent.EventTypeMask = .flagsChanged
         if observesGlobalEvents {
             globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event) }
@@ -77,7 +77,7 @@ final class FunctionKeyMonitor {
         releaseWatchdog?.invalidate()
         releaseWatchdog = nil
         isHeld = false
-        usedWithAnotherKey = false
+        startedWithModifier = false
     }
 
     private func handle(_ event: NSEvent) {
@@ -86,22 +86,20 @@ final class FunctionKeyMonitor {
             let down = event.modifierFlags.contains(.function)
             if down, !isHeld {
                 isHeld = true
+                // Decide once at fn-down. Later keys pass through without cancelling dictation.
                 let otherModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
-                usedWithAnotherKey = !event.modifierFlags.intersection(otherModifiers).isEmpty
+                startedWithModifier = !event.modifierFlags.intersection(otherModifiers).isEmpty
                 onPress?()
                 watchForMissedRelease()
             } else if !down, isHeld {
                 release()
             }
-        } else if isHeld {
-            // Including modifier keys: shortcuts still reach the focused app normally.
-            usedWithAnotherKey = true
         }
     }
 
     private func release() {
         guard isHeld else { return }
-        let discard = usedWithAnotherKey
+        let discard = startedWithModifier
         reset()
         onRelease?(discard)
     }

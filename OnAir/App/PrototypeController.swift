@@ -229,6 +229,7 @@ final class PrototypeController {
 
     private func endHold(discard: Bool) {
         guard phase == .listening else { return }
+        destination?.recordingEnded()
         // stop() drains the capture queue. Flush any packets whose main-actor callbacks
         // have not run yet, so the last word cannot be lost at the fn-up boundary.
         let audio = meter.stop()
